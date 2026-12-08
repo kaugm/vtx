@@ -1,0 +1,173 @@
+import Foundation
+
+/// Builds the command line and environment for the shell, injecting a tiny
+/// integration script that reports the working directory with OSC 7
+/// (`ESC ] 7 ; file://host/path BEL`) from the shell's own hooks. No polling.
+///
+/// - zsh:  ZDOTDIR points at a bootstrap `.zshenv` which restores the user's
+///         ZDOTDIR, sources their `.zshenv`, then adds chpwd/precmd hooks.
+///         The rest of the user's startup files load normally.
+/// - bash: started with `--rcfile`, which replays login startup files and
+///         prepends to PROMPT_COMMAND.
+/// - fish: a vendor_conf.d snippet found through XDG_DATA_DIRS.
+enum ShellIntegration {
+    struct Launch {
+        let executable: String
+        let args: [String]
+        let execName: String
+        let environment: [String]
+    }
+
+    static var directory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("VTX/shell-integration", isDirectory: true)
+    }
+
+    /// Writes the integration scripts. Called once at launch; cheap and keeps
+    /// the files in sync with the app version.
+    static func install() {
+        let files: [(String, String)] = [
+            ("zsh/.zshenv", zshEnv),
+            ("zsh/vtx-integration.zsh", zshIntegration),
+            ("bash/vtx.bash", bashRC),
+            ("fish/fish/vendor_conf.d/vtx.fish", fishConf),
+        ]
+        let fm = FileManager.default
+        for (path, contents) in files {
+            let url = directory.appendingPathComponent(path)
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? contents.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    static func loginShell() -> String {
+        if let pw = getpwuid(getuid()), let sh = pw.pointee.pw_shell {
+            let path = String(cString: sh)
+            if FileManager.default.isExecutableFile(atPath: path) { return path }
+        }
+        if let env = ProcessInfo.processInfo.environment["SHELL"],
+           FileManager.default.isExecutableFile(atPath: env) { return env }
+        return "/bin/zsh"
+    }
+
+    static func launch(shell configured: String) -> Launch {
+        let shell = configured.isEmpty || !FileManager.default.isExecutableFile(atPath: configured)
+            ? loginShell() : configured
+        let name = (shell as NSString).lastPathComponent
+        let dir = directory.path
+
+        var env = ProcessInfo.processInfo.environment
+        // Values inherited from however the app was launched that would
+        // confuse the child shell.
+        for key in ["TERM_SESSION_ID", "ITERM_SESSION_ID", "TERM_PROGRAM_VERSION",
+                    "__CFBundleIdentifier", "XPC_SERVICE_NAME", "OLDPWD"] {
+            env.removeValue(forKey: key)
+        }
+        env["TERM"] = "xterm-256color"
+        env["COLORTERM"] = "truecolor"
+        env["TERM_PROGRAM"] = "vtx"
+        env["SHELL"] = shell
+        env["HOME"] = env["HOME"] ?? NSHomeDirectory()
+        env["PWD"] = NSHomeDirectory()
+        if env["LANG"] == nil && env["LC_ALL"] == nil && env["LC_CTYPE"] == nil {
+            env["LANG"] = "en_US.UTF-8"
+        }
+
+        var args: [String] = []
+        // A leading dash in argv[0] makes zsh/fish/sh start as a login shell,
+        // like Terminal.app does.
+        var execName = "-" + name
+
+        switch name {
+        case "zsh":
+            if let orig = env["ZDOTDIR"] { env["VTX_ORIG_ZDOTDIR"] = orig }
+            env["ZDOTDIR"] = dir + "/zsh"
+            env["VTX_INTEGRATION_DIR"] = dir
+        case "bash":
+            // --rcfile only applies to non-login interactive shells; the rc
+            // file sources the login files itself.
+            args = ["--rcfile", dir + "/bash/vtx.bash", "-i"]
+            execName = name
+        case "fish":
+            let existing = env["XDG_DATA_DIRS"] ?? "/usr/local/share:/usr/share"
+            env["XDG_DATA_DIRS"] = dir + "/fish:" + existing
+        default:
+            break
+        }
+
+        let envList = env.map { "\($0.key)=\($0.value)" }
+        return Launch(executable: shell, args: args, execName: execName, environment: envList)
+    }
+
+    // MARK: Scripts
+
+    private static let zshEnv = #"""
+    # VTX shell integration bootstrap. Restores the user's ZDOTDIR so the
+    # remaining startup files (.zprofile, .zshrc, .zlogin) load as usual.
+    if [[ -n "${VTX_ORIG_ZDOTDIR+x}" ]]; then
+      ZDOTDIR="$VTX_ORIG_ZDOTDIR"
+      unset VTX_ORIG_ZDOTDIR
+    else
+      unset ZDOTDIR
+    fi
+    {
+      [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]] && builtin source "${ZDOTDIR:-$HOME}/.zshenv"
+    } always {
+      if [[ -o interactive && -n "$VTX_INTEGRATION_DIR" ]]; then
+        builtin source "$VTX_INTEGRATION_DIR/zsh/vtx-integration.zsh"
+      fi
+      unset VTX_INTEGRATION_DIR
+    }
+    """#
+
+    private static let zshIntegration = #"""
+    # Reports the working directory to VTX via OSC 7.
+    _vtx_osc7() {
+      emulate -L zsh
+      local LC_ALL=C str="$PWD" out="" c hex i
+      for (( i = 1; i <= ${#str}; i++ )); do
+        c="${str[i]}"
+        case "$c" in
+          [a-zA-Z0-9/._~-]) out+="$c" ;;
+          *) builtin printf -v hex '%%%02X' "'$c"; out+="$hex" ;;
+        esac
+      done
+      builtin printf '\e]7;file://%s%s\a' "${HOST}" "$out"
+    }
+    autoload -Uz add-zsh-hook
+    add-zsh-hook chpwd _vtx_osc7
+    add-zsh-hook precmd _vtx_osc7
+    """#
+
+    private static let bashRC = #"""
+    # VTX: replay login shell startup, then report cwd via OSC 7.
+    [ -r /etc/profile ] && . /etc/profile
+    if [ -r ~/.bash_profile ]; then . ~/.bash_profile
+    elif [ -r ~/.bash_login ]; then . ~/.bash_login
+    elif [ -r ~/.profile ]; then . ~/.profile
+    fi
+    _vtx_osc7() {
+      local LC_ALL=C s="$PWD" out="" c i
+      for (( i = 0; i < ${#s}; i++ )); do
+        c="${s:i:1}"
+        case "$c" in
+          [a-zA-Z0-9/._~-]) out+="$c" ;;
+          *) printf -v c '%%%02X' "'$c"; out+="$c" ;;
+        esac
+      done
+      printf '\e]7;file://%s%s\a' "$HOSTNAME" "$out"
+    }
+    PROMPT_COMMAND="_vtx_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+    """#
+
+    private static let fishConf = #"""
+    # VTX: report cwd via OSC 7.
+    status is-interactive; or exit
+    function __vtx_osc7 --on-variable PWD
+        printf '\e]7;file://%s%s\a' $hostname (string escape --style=url -- $PWD)
+    end
+    function __vtx_osc7_prompt --on-event fish_prompt
+        __vtx_osc7
+    end
+    """#
+}
