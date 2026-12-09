@@ -29,12 +29,15 @@ sequences every terminal emulator, vtx included, still speaks.
 ## Features
 
 - **Split panes.** Split in any direction; each pane runs its own shell, starts in
-  the directory of the pane it was split from, and has its own directory bar.
+  the directory of the pane it was split from, and has its own title bar.
   Unfocused panes are dimmed. Closing a pane (or exiting its shell) collapses
   the split.
-- **Directory bar.** Shows the current directory, or `host:/path` for a remote
-  shell that emits OSC 7 (e.g. over ssh). Drag it to move the window,
-  double-click to zoom, right-click to copy the path or reveal it in Finder.
+- **Title bar.** Shows the command running in the pane, or `vtx` at the
+  prompt (your prompt already shows the directory). The running command is
+  reported by the zsh integration; in bash and fish the bar always reads `vtx`.
+  Hover for the current directory (`host:/path` for a remote shell that emits
+  OSC 7, e.g. over ssh). Drag it to move the window, double-click to zoom,
+  right-click to copy the path or reveal it in Finder.
 - **Directory shortcuts.** `cd ..`, `cd -` and `cd ~` from the keyboard; they
   stay out of your shell history.
 - **Command menu.** Right-click (or ⇧⌘P) for a menu of your own commands from
@@ -178,8 +181,8 @@ from its own hooks: no polling. Scripts are written to
 |---|---|
 | `AppDelegate.swift` | Lifecycle, menus, windows |
 | `TerminalWindowController.swift` | Window chrome, split tree, pane focus |
-| `TerminalPane.swift` | One shell: terminal view, directory bar, Shell-menu commands |
-| `DirectoryBar.swift` | Working-directory strip |
+| `TerminalPane.swift` | One shell: terminal view, title bar, Shell-menu commands |
+| `TitleBar.swift` | Strip above each pane: running command, directory menu |
 | `CommandMenu.swift` | Right-click command menu: file format, parsing, running |
 | `Autosuggest.swift` | Dim suggestion text at the prompt and its keys |
 | `CommandHistory.swift` | Recorded commands and suggestion ranking |

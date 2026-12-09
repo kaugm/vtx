@@ -6,7 +6,7 @@ protocol TerminalPaneDelegate: AnyObject {
     func paneProcessDidExit(_ pane: TerminalPane)
 }
 
-/// One terminal session: its directory bar, its terminal view and the shell
+/// One terminal session: its title bar (the running command), its terminal view and the shell
 /// running in it. A window holds one or more panes, split side by side or
 /// top and bottom.
 ///
@@ -14,7 +14,7 @@ protocol TerminalPaneDelegate: AnyObject {
 /// the Shell menu's commands (cd shortcuts, Clear, Command Menu…) land on
 /// the focused pane without the window controller routing them.
 final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
-    let bar = DirectoryBar()
+    let bar = TitleBar()
     let terminal = VTXTerminalView(frame: .zero)
     weak var delegate: TerminalPaneDelegate?
 
@@ -54,6 +54,7 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
         terminal.optionAsMetaKey = true
         terminal.changeScrollback(10_000)
         autosuggest = Autosuggest(terminal: terminal) { [weak self] in self?.localDirectory }
+        autosuggest?.onCommandChange = { [weak self] command in self?.bar.setCommand(command) }
 
         let dir = Self.usableDirectory(directory) ?? NSHomeDirectory()
         bar.setDirectory(dir, host: nil)
@@ -90,16 +91,16 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
 
     override var isFlipped: Bool { true }
 
-    /// The directory bar lives inside the top padding; it only pushes the
+    /// The title bar lives inside the top padding; it only pushes the
     /// terminal down when the padding is smaller than the bar.
     static func topInset(_ paddingY: CGFloat) -> CGFloat {
-        max(paddingY, DirectoryBar.height)
+        max(paddingY, TitleBar.height)
     }
 
     override func layout() {
         super.layout()
         let b = bounds
-        bar.frame = NSRect(x: 0, y: 0, width: b.width, height: DirectoryBar.height)
+        bar.frame = NSRect(x: 0, y: 0, width: b.width, height: TitleBar.height)
         let top = Self.topInset(padding.top)
         terminal.frame = NSRect(
             x: padding.left,

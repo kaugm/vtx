@@ -28,6 +28,10 @@ final class Autosuggest {
     /// `keyDown`), until the caret catches up.
     private var ahead: NSPoint?
 
+    /// Called with the command line when one starts running, and with nil
+    /// when the shell is back at its prompt.
+    var onCommandChange: ((String?) -> Void)?
+
     var enabled = true {
         didSet { if !enabled { hide() } }
     }
@@ -79,11 +83,13 @@ final class Autosuggest {
         case "cmd" where parts.count >= 2:
             hide()
             running = (decoded(parts.dropFirst().joined(separator: ";")), directory())
+            onCommandChange?(running?.command)
         case "done" where parts.count >= 2:
             if let run = running, let status = Int32(parts[1]) {
                 CommandHistory.shared.record(command: run.command, directory: run.directory, exitStatus: status)
             }
             running = nil
+            onCommandChange?(nil)
         case "buf" where parts.count == 3:
             let line = decoded(parts[2])
             if parts[1] == "1", enabled,

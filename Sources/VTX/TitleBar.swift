@@ -1,18 +1,24 @@
 import AppKit
 
 /// The single strip above the terminal. It occupies the (invisible) title bar
-/// area, shows the shell's working directory, and acts like a title bar:
-/// drag to move, double-click to zoom. Long paths truncate in the middle;
-/// the full path is in the tooltip and the right-click menu.
-final class DirectoryBar: NSView {
+/// area and acts like one: drag to move, double-click to zoom. It shows the
+/// command running in the pane, or "vtx" at the prompt; the prompt already
+/// shows the directory. The directory is still in the tooltip and the
+/// right-click menu (copy it, reveal it in Finder).
+///
+/// The running command comes from the zsh integration; in other shells the
+/// bar always reads "vtx".
+final class TitleBar: NSView {
     static let height: CGFloat = 26
+    static let idleText = "vtx"
 
-    private let label = NSTextField(labelWithString: "")
+    private let label = NSTextField(labelWithString: TitleBar.idleText)
+    /// The shell's working directory, or `host:/path` for a remote one.
     private(set) var fullPath: String = ""
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        label.lineBreakMode = .byTruncatingMiddle
+        label.lineBreakMode = .byTruncatingTail
         label.alignment = .center
         label.font = .systemFont(ofSize: 11.5, weight: .medium)
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -47,20 +53,24 @@ final class DirectoryBar: NSView {
         label.textColor = color.withAlphaComponent(0.55)
     }
 
+    /// The command line now running, or nil when the shell is at its prompt.
+    /// Only the first line of a multi-line command is shown.
+    func setCommand(_ command: String?) {
+        let trimmed = command?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else {
+            label.stringValue = Self.idleText
+            return
+        }
+        let lines = trimmed.split(separator: "\n", omittingEmptySubsequences: true)
+        let first = String(lines.first ?? "")
+        label.stringValue = lines.count > 1 ? first + " …" : first
+    }
+
     /// `host` is non-nil when the directory belongs to another machine
     /// (e.g. a remote shell over ssh that emits OSC 7).
     func setDirectory(_ path: String, host: String?) {
         fullPath = host.map { "\($0):\(path)" } ?? path
-        label.stringValue = host.map { "\($0):\(DirectoryBar.abbreviate(path, home: nil))" }
-            ?? DirectoryBar.abbreviate(path, home: NSHomeDirectory())
         toolTip = fullPath
-    }
-
-    static func abbreviate(_ path: String, home: String?) -> String {
-        guard let home, !home.isEmpty else { return path }
-        if path == home { return "~" }
-        if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
-        return path
     }
 
     private func makeMenu() -> NSMenu {

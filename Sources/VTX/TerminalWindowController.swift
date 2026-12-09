@@ -36,7 +36,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
     private var appearanceObserver: AnyCancellable?
     private var responderObserver: AnyCancellable?
     /// The pane that last had focus; keeps menu commands working while
-    /// focus is briefly elsewhere (a popup menu, the directory bar).
+    /// focus is briefly elsewhere (a popup menu, the title bar).
     private weak var lastActivePane: TerminalPane?
     var onClose: ((TerminalWindowController) -> Void)?
 
