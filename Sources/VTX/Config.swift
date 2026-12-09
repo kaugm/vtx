@@ -12,12 +12,16 @@ enum CursorShape: String, CaseIterable, Identifiable {
 /// Persistent appearance settings. Every property writes through to
 /// UserDefaults on change; terminal windows observe `objectWillChange`
 /// and re-apply, so edits take effect immediately.
+///
+/// Colors are overrides: an empty string means "use Terminal.app's default
+/// profile" (see `TerminalProfile`).
 final class Config: ObservableObject {
     static let shared = Config()
 
     private let defaults = UserDefaults.standard
+    let profile = TerminalProfile.current
 
-    /// Empty string means the system monospaced font.
+    /// Empty string means the system monospaced font, which is SF Mono.
     @Published var fontName: String { didSet { save("fontName", fontName) } }
     @Published var fontSize: Double { didSet { save("fontSize", fontSize) } }
 
@@ -29,51 +33,54 @@ final class Config: ObservableObject {
     @Published var cursorShape: CursorShape { didSet { save("cursorShape", cursorShape.rawValue) } }
     @Published var cursorBlink: Bool { didSet { save("cursorBlink", cursorBlink) } }
 
+    /// Left padding. (Key kept as paddingX for existing preferences.)
     @Published var paddingX: Double { didSet { save("paddingX", paddingX) } }
+    /// Right padding; 0 puts the scroll bar against the window edge.
+    @Published var paddingRight: Double { didSet { save("paddingRight", paddingRight) } }
     @Published var paddingY: Double { didSet { save("paddingY", paddingY) } }
 
     /// Empty string means the user's login shell.
     @Published var shell: String { didSet { save("shell", shell) } }
 
-    static let defaultFontSize = 13.0
+    /// Dim suggestions from command history at the zsh prompt.
+    @Published var autosuggest: Bool { didSet { save("autosuggest", autosuggest) } }
+
+    static let defaultFontSize = 11.0
+    static let defaultPadding = 48.0
+    static let defaultPaddingRight = 0.0
+
+    private static let appearanceKeys = ["fontName", "fontSize", "background", "foreground", "cursorColor",
+                                         "selection", "cursorShape", "cursorBlink", "paddingX", "paddingRight", "paddingY"]
 
     private init() {
         let d = UserDefaults.standard
         fontName = d.string(forKey: "fontName") ?? ""
         fontSize = d.object(forKey: "fontSize") as? Double ?? Config.defaultFontSize
-        background = d.string(forKey: "background") ?? "#161719"
-        foreground = d.string(forKey: "foreground") ?? "#D6D6D4"
-        cursorColor = d.string(forKey: "cursorColor") ?? "#E8E8E6"
-        selection = d.string(forKey: "selection") ?? "#3A3F4B"
-        cursorShape = CursorShape(rawValue: d.string(forKey: "cursorShape") ?? "") ?? .block
-        cursorBlink = d.object(forKey: "cursorBlink") as? Bool ?? false
-        paddingX = d.object(forKey: "paddingX") as? Double ?? 18
-        paddingY = d.object(forKey: "paddingY") as? Double ?? 16
+        background = d.string(forKey: "background") ?? ""
+        foreground = d.string(forKey: "foreground") ?? ""
+        cursorColor = d.string(forKey: "cursorColor") ?? ""
+        selection = d.string(forKey: "selection") ?? ""
+        cursorShape = CursorShape(rawValue: d.string(forKey: "cursorShape") ?? "") ?? profile.cursorShape
+        cursorBlink = d.object(forKey: "cursorBlink") as? Bool ?? profile.cursorBlink
+        paddingX = d.object(forKey: "paddingX") as? Double ?? Config.defaultPadding
+        paddingRight = d.object(forKey: "paddingRight") as? Double ?? Config.defaultPaddingRight
+        paddingY = d.object(forKey: "paddingY") as? Double ?? Config.defaultPadding
         shell = d.string(forKey: "shell") ?? ""
+        autosuggest = d.object(forKey: "autosuggest") as? Bool ?? true
     }
 
     private func save(_ key: String, _ value: Any) {
         defaults.set(value, forKey: key)
     }
 
+    /// Back to the Terminal.app profile colors and default font/padding.
     func resetAppearance() {
-        for key in ["fontName", "fontSize", "background", "foreground", "cursorColor",
-                    "selection", "cursorShape", "cursorBlink", "paddingX", "paddingY"] {
-            defaults.removeObject(forKey: key)
-        }
-        let fresh = Config.makeDefaults()
-        fontName = fresh.fontName; fontSize = fresh.fontSize
-        background = fresh.background; foreground = fresh.foreground
-        cursorColor = fresh.cursorColor; selection = fresh.selection
-        cursorShape = fresh.cursorShape; cursorBlink = fresh.cursorBlink
-        paddingX = fresh.paddingX; paddingY = fresh.paddingY
-    }
-
-    private static func makeDefaults() -> (fontName: String, fontSize: Double, background: String,
-                                           foreground: String, cursorColor: String, selection: String,
-                                           cursorShape: CursorShape, cursorBlink: Bool,
-                                           paddingX: Double, paddingY: Double) {
-        ("", defaultFontSize, "#161719", "#D6D6D4", "#E8E8E6", "#3A3F4B", .block, false, 18, 16)
+        fontName = ""; fontSize = Config.defaultFontSize
+        background = ""; foreground = ""; cursorColor = ""; selection = ""
+        cursorShape = profile.cursorShape; cursorBlink = profile.cursorBlink
+        paddingX = Config.defaultPadding; paddingRight = Config.defaultPaddingRight
+        paddingY = Config.defaultPadding
+        Config.appearanceKeys.forEach(defaults.removeObject(forKey:))
     }
 
     // MARK: Derived values
@@ -95,17 +102,15 @@ final class Config: ObservableObject {
         }
     }
 
-    var backgroundColor: NSColor { NSColor(hex: background) ?? .black }
-    var foregroundColor: NSColor { NSColor(hex: foreground) ?? .white }
-    var cursorNSColor: NSColor { NSColor(hex: cursorColor) ?? .white }
-    var selectionColor: NSColor { NSColor(hex: selection) ?? .selectedTextBackgroundColor }
+    private func color(_ hex: String, _ fallback: NSColor) -> NSColor {
+        NSColor(hex: hex) ?? fallback.resolved()
+    }
 
-    /// The 16 ANSI colors. 256-color and 24-bit sequences are handled by
-    /// SwiftTerm; this only softens the base palette for dark backgrounds.
-    static let ansiPalette: [String] = [
-        "#1D1F21", "#CC6666", "#B5BD68", "#E6C547", "#81A2BE", "#B294BB", "#8ABEB7", "#C5C8C6",
-        "#666666", "#FF7B7B", "#C9D57A", "#FFE36E", "#9EC3E0", "#D1B1DA", "#A3DCD5", "#EAEAEA",
-    ]
+    var backgroundColor: NSColor { color(background, profile.background) }
+    var foregroundColor: NSColor { color(foreground, profile.foreground) }
+    var cursorNSColor: NSColor { color(cursorColor, profile.cursor) }
+    var selectionColor: NSColor { color(selection, profile.selection) }
+    var ansiColors: [NSColor] { profile.ansi.map { $0.resolved() } }
 }
 
 extension NSColor {

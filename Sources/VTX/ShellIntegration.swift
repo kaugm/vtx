@@ -20,7 +20,7 @@ enum ShellIntegration {
 
     static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("VTX/shell-integration", isDirectory: true)
+        return base.appendingPathComponent("vtx/shell-integration", isDirectory: true)
     }
 
     /// Writes the integration scripts. Called once at launch; cheap and keeps
@@ -102,7 +102,7 @@ enum ShellIntegration {
     // MARK: Scripts
 
     private static let zshEnv = #"""
-    # VTX shell integration bootstrap. Restores the user's ZDOTDIR so the
+    # vtx shell integration bootstrap. Restores the user's ZDOTDIR so the
     # remaining startup files (.zprofile, .zshrc, .zlogin) load as usual.
     if [[ -n "${VTX_ORIG_ZDOTDIR+x}" ]]; then
       ZDOTDIR="$VTX_ORIG_ZDOTDIR"
@@ -120,8 +120,65 @@ enum ShellIntegration {
     }
     """#
 
+    /// zsh also tells vtx, with its own OSC 6973, what it needs for command
+    /// suggestions (see `Autosuggest`):
+    ///
+    ///     OSC 6973 ; cmd ; <command>        a command line is about to run
+    ///     OSC 6973 ; done ; <status>        it finished with this exit status
+    ///     OSC 6973 ; buf ; <0|1> ; <line>   the line being edited; 1 when the
+    ///                                       cursor is at its end and nothing
+    ///                                       else is showing a suggestion
+    ///
+    /// Text is percent-encoded: `%` and control characters only.
     private static let zshIntegration = #"""
-    # Reports the working directory to VTX via OSC 7.
+    _vtx_enc() {
+      local s=${1//\%/%25}
+      s=${s//$'\e'/%1B}; s=${s//$'\a'/%07}; s=${s//$'\n'/%0A}
+      s=${s//$'\r'/%0D}; s=${s//$'\t'/%09}
+      REPLY=$s
+    }
+
+    # Runs first among precmd hooks, so $? is still the command's status.
+    _vtx_status() {
+      local st=$?
+      if [[ -n $_vtx_ran ]]; then
+        builtin printf '\e]6973;done;%d\a' $st
+        unset _vtx_ran
+      fi
+    }
+    _vtx_preexec() {
+      _vtx_ran=1
+      _vtx_enc "$1"
+      builtin printf '\e]6973;cmd;%s\a' "$REPLY"
+    }
+
+    # Reports the edit line before each redraw. Not when vi command mode,
+    # a selection or a multi-line edit is active, or when another plugin
+    # (zsh-autosuggestions) already shows text after the cursor.
+    _vtx_report() {
+      emulate -L zsh
+      local ok=0
+      if [[ $KEYMAP != vicmd && -z $POSTDISPLAY && $REGION_ACTIVE != 1
+            && $CURSOR -eq ${#BUFFER} && $BUFFER != *$'\n'* ]]; then
+        ok=1
+      fi
+      _vtx_enc "$BUFFER"
+      builtin printf '\e]6973;buf;%d;%s\a' $ok "$REPLY"
+    }
+    _vtx_finish() {
+      builtin printf '\e]6973;buf;0;\a'
+    }
+    # Added at the first prompt, after .zshrc, so frameworks that define
+    # zle-line-* widgets the old way don't replace these hooks.
+    _vtx_zle_setup() {
+      add-zsh-hook -d precmd _vtx_zle_setup
+      [[ -o zle ]] || return
+      autoload -Uz add-zle-hook-widget || return
+      add-zle-hook-widget line-pre-redraw _vtx_report
+      add-zle-hook-widget line-finish _vtx_finish
+    }
+
+    # Reports the working directory to vtx via OSC 7.
     _vtx_osc7() {
       emulate -L zsh
       local LC_ALL=C str="$PWD" out="" c hex i
@@ -135,12 +192,15 @@ enum ShellIntegration {
       builtin printf '\e]7;file://%s%s\a' "${HOST}" "$out"
     }
     autoload -Uz add-zsh-hook
+    add-zsh-hook precmd _vtx_status
+    add-zsh-hook preexec _vtx_preexec
     add-zsh-hook chpwd _vtx_osc7
     add-zsh-hook precmd _vtx_osc7
+    add-zsh-hook precmd _vtx_zle_setup
     """#
 
     private static let bashRC = #"""
-    # VTX: replay login shell startup, then report cwd via OSC 7.
+    # vtx: replay login shell startup, then report cwd via OSC 7.
     [ -r /etc/profile ] && . /etc/profile
     if [ -r ~/.bash_profile ]; then . ~/.bash_profile
     elif [ -r ~/.bash_login ]; then . ~/.bash_login
@@ -161,7 +221,7 @@ enum ShellIntegration {
     """#
 
     private static let fishConf = #"""
-    # VTX: report cwd via OSC 7.
+    # vtx: report cwd via OSC 7.
     status is-interactive; or exit
     function __vtx_osc7 --on-variable PWD
         printf '\e]7;file://%s%s\a' $hostname (string escape --style=url -- $PWD)

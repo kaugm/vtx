@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "VTX",
+    name: "vtx",
     platforms: [.macOS(.v13)],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.2.0"),
     ],
     targets: [
         .executableTarget(
-            name: "VTX",
+            name: "vtx",
             dependencies: [.product(name: "SwiftTerm", package: "SwiftTerm")],
             path: "Sources/VTX"
         ),

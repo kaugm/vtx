@@ -2,63 +2,48 @@ import AppKit
 import Combine
 import SwiftTerm
 
-/// Holds the directory bar and the terminal view, and applies padding.
-/// Knows nothing about shells or settings; it only lays out.
-final class TerminalContainerView: NSView {
-    let bar = DirectoryBar()
-    let terminal: LocalProcessTerminalView
-
-    var padding = NSSize(width: 18, height: 16) {
-        didSet { if padding != oldValue { needsLayout = true } }
-    }
-
+/// The window's content: holds the single root of the pane tree, either one
+/// `TerminalPane` or a `PaneSplitView` of panes and further splits.
+private final class PaneHostView: NSView {
     var fillColor: NSColor = .black {
         didSet { layer?.backgroundColor = fillColor.cgColor }
     }
 
-    init(terminal: LocalProcessTerminalView) {
-        self.terminal = terminal
-        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         wantsLayer = true
-        addSubview(terminal)
-        addSubview(bar)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { true }
+    var root: NSView? { subviews.first }
 
-    override func layout() {
-        super.layout()
-        let b = bounds
-        bar.frame = NSRect(x: 0, y: 0, width: b.width, height: DirectoryBar.height)
-        let top = DirectoryBar.height + padding.height
-        terminal.frame = NSRect(
-            x: padding.width,
-            y: top,
-            width: max(0, b.width - padding.width * 2),
-            height: max(0, b.height - top - padding.height))
+    func setRoot(_ view: NSView) {
+        subviews.forEach { $0.removeFromSuperview() }
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        addSubview(view)
     }
 }
 
-final class TerminalWindowController: NSWindowController, NSWindowDelegate, LocalProcessTerminalViewDelegate {
-    private let container: TerminalContainerView
-    private var terminal: LocalProcessTerminalView { container.terminal }
+/// One window: a tree of terminal panes split side by side (Split Right,
+/// ⌘D) or top and bottom (Split Down, ⇧⌘D). ⌘W closes the focused pane and
+/// the window with its last one; ⌥⌘ and an arrow moves focus between panes.
+final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSplitViewDelegate, NSMenuItemValidation, TerminalPaneDelegate {
+    private let host = PaneHostView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
     private var configObserver: AnyCancellable?
-    private var processExited = false
+    private var appearanceObserver: AnyCancellable?
+    private var responderObserver: AnyCancellable?
+    /// The pane that last had focus; keeps menu commands working while
+    /// focus is briefly elsewhere (a popup menu, the directory bar).
+    private weak var lastActivePane: TerminalPane?
     var onClose: ((TerminalWindowController) -> Void)?
 
-    private static let localHost: String = {
-        var buf = [CChar](repeating: 0, count: 256)
-        gethostname(&buf, buf.count)
-        return String(cString: buf)
-    }()
+    /// A pane is never squeezed below this many points either way.
+    private static let minPaneLength: CGFloat = 120
 
     init() {
         let config = Config.shared
-        let term = LocalProcessTerminalView(frame: .zero)
-        container = TerminalContainerView(terminal: term)
-
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -66,22 +51,21 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Loca
             defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.title = "VTX"
+        window.title = "vtx"
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(button)?.isHidden = true
         }
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.tabbingMode = .disallowed
-        window.contentView = container
+        window.contentView = host
         window.isRestorable = false
 
         super.init(window: window)
         window.delegate = self
 
-        term.processDelegate = self
-        term.optionAsMetaKey = true
-        term.changeScrollback(10_000)
-        term.installColors(Config.ansiPalette.map { NSColor(hex: $0)!.terminalColor })
+        let pane = makePane(directory: nil)
+        host.setRoot(pane)
+        lastActivePane = pane
         apply(config)
         window.setContentSize(Self.contentSize(for: config, cols: 100, rows: 30))
         window.contentMinSize = Self.contentSize(for: config, cols: 20, rows: 4)
@@ -89,43 +73,278 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Loca
         configObserver = config.objectWillChange
             .receive(on: RunLoop.main)   // fires after the new value is stored
             .sink { [weak self] in self?.apply(Config.shared) }
-
-        container.bar.setDirectory(NSHomeDirectory(), host: nil)
-        startShell()
+        // Terminal.app's Basic profile follows light/dark mode; so do we.
+        appearanceObserver = NSApp.publisher(for: \.effectiveAppearance)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.apply(Config.shared) }
+        responderObserver = window.publisher(for: \.firstResponder)
+            .sink { [weak self] responder in self?.firstResponderChanged(responder) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func startShell() {
-        let launch = ShellIntegration.launch(shell: Config.shared.shell)
-        terminal.startProcess(
-            executable: launch.executable,
-            args: launch.args,
-            environment: launch.environment,
-            execName: launch.execName,
-            currentDirectory: NSHomeDirectory())
+    // MARK: Panes
+
+    /// Every pane in the window, left to right and top to bottom.
+    private var panes: [TerminalPane] {
+        func leaves(_ view: NSView) -> [TerminalPane] {
+            if let pane = view as? TerminalPane { return [pane] }
+            if let split = view as? NSSplitView { return split.arrangedSubviews.flatMap(leaves) }
+            return []
+        }
+        return host.root.map(leaves) ?? []
+    }
+
+    /// The pane holding keyboard focus, else the one that last had it.
+    private var activePane: TerminalPane? {
+        var view = window?.firstResponder as? NSView
+        while let v = view {
+            if let pane = v as? TerminalPane { return pane }
+            view = v.superview
+        }
+        if let last = lastActivePane, last.window === window { return last }
+        return panes.first
+    }
+
+    private func makePane(directory: String?) -> TerminalPane {
+        let pane = TerminalPane(directory: directory)
+        pane.delegate = self
+        return pane
     }
 
     func focusTerminal() {
-        window?.makeFirstResponder(terminal)
+        activePane?.focus()
+    }
+
+    private func firstResponderChanged(_ responder: NSResponder?) {
+        var view = responder as? NSView
+        while let v = view {
+            if let pane = v as? TerminalPane {
+                lastActivePane = pane
+                break
+            }
+            view = v.superview
+        }
+        refreshFocusState()
+    }
+
+    /// Dims the panes without focus and shows the focused pane's title.
+    private func refreshFocusState() {
+        let all = panes
+        let active = activePane
+        for pane in all {
+            pane.isDimmed = all.count > 1 && pane !== active
+        }
+        let title = active?.title ?? ""
+        window?.title = title.isEmpty ? "vtx" : title
+    }
+
+    // MARK: Splitting
+
+    /// Side by side; the new pane goes to the right.
+    @objc func splitRight(_ sender: Any?) { split(vertical: true) }
+    /// Top and bottom; the new pane goes below.
+    @objc func splitDown(_ sender: Any?) { split(vertical: false) }
+
+    private func split(vertical: Bool) {
+        guard let current = activePane else { return }
+        let length = vertical ? current.bounds.width : current.bounds.height
+        guard length >= Self.minPaneLength * 2 + 1 else {
+            NSSound.beep()   // too small to hold two panes
+            return
+        }
+        // The new shell starts where the current one is, when that's local.
+        let pane = makePane(directory: current.localDirectory)
+
+        if let parent = current.superview as? PaneSplitView, parent.isVertical == vertical {
+            let index = parent.arrangedSubviews.firstIndex(of: current) ?? parent.arrangedSubviews.count - 1
+            parent.insertArrangedSubview(pane, at: index + 1)
+            parent.adjustSubviews()
+            parent.equalize()
+        } else {
+            let split = makeSplit(vertical: vertical)
+            replace(current, with: split)
+            split.addArrangedSubview(current)
+            split.addArrangedSubview(pane)
+            split.adjustSubviews()
+            split.equalize()
+        }
+        apply(Config.shared)
+        pane.focus()
+    }
+
+    private func makeSplit(vertical: Bool) -> PaneSplitView {
+        let split = PaneSplitView(frame: .zero)
+        split.isVertical = vertical
+        split.dividerStyle = .thin
+        split.delegate = self
+        split.lineColor = Config.shared.foregroundColor.withAlphaComponent(0.18)
+        return split
+    }
+
+    /// Puts `new` where `old` is in the tree, with the same frame.
+    private func replace(_ old: NSView, with new: NSView) {
+        if let split = old.superview as? NSSplitView {
+            let index = split.arrangedSubviews.firstIndex(of: old) ?? 0
+            new.frame = old.frame
+            old.removeFromSuperview()
+            split.insertArrangedSubview(new, at: index)
+        } else {
+            old.removeFromSuperview()
+            host.setRoot(new)
+        }
+    }
+
+    // MARK: Closing
+
+    /// ⌘W: closes the focused pane, or the window when it is the last one.
+    @objc func closePane(_ sender: Any?) {
+        guard let pane = activePane else { return }
+        if panes.count <= 1 {
+            window?.performClose(sender)
+        } else {
+            remove(pane)
+        }
+    }
+
+    private func remove(_ pane: TerminalPane) {
+        guard let split = pane.superview as? NSSplitView else {
+            // The only pane: the window goes with it.
+            window?.close()
+            return
+        }
+        let wasActive = pane === activePane
+        let siblings = split.arrangedSubviews
+        let index = siblings.firstIndex(of: pane) ?? 0
+        let neighbor = index > 0 ? siblings[index - 1] : siblings[min(1, siblings.count - 1)]
+
+        pane.terminate()
+        pane.removeFromSuperview()
+
+        if split.arrangedSubviews.count == 1, let only = split.arrangedSubviews.first {
+            only.removeFromSuperview()
+            if let inner = only as? NSSplitView, let outer = split.superview as? NSSplitView,
+               inner.isVertical == outer.isVertical {
+                // Same direction as the split around it: merge into that one
+                // rather than nesting.
+                let at = outer.arrangedSubviews.firstIndex(of: split) ?? 0
+                let children = inner.arrangedSubviews
+                split.removeFromSuperview()
+                for (offset, child) in children.enumerated() {
+                    child.removeFromSuperview()
+                    outer.insertArrangedSubview(child, at: at + offset)
+                }
+                outer.adjustSubviews()
+            } else {
+                replace(split, with: only)
+            }
+        } else {
+            split.adjustSubviews()
+        }
+
+        apply(Config.shared)
+        if wasActive || window?.firstResponder == nil || window?.firstResponder === window {
+            Self.firstPane(in: neighbor)?.focus()
+        }
+        refreshFocusState()
+    }
+
+    private static func firstPane(in view: NSView) -> TerminalPane? {
+        if let pane = view as? TerminalPane { return pane }
+        if let split = view as? NSSplitView { return split.arrangedSubviews.lazy.compactMap(firstPane).first }
+        return nil
+    }
+
+    // MARK: Moving between panes
+
+    @objc func selectPaneLeft(_ sender: Any?) { selectPane(.left) }
+    @objc func selectPaneRight(_ sender: Any?) { selectPane(.right) }
+    @objc func selectPaneUp(_ sender: Any?) { selectPane(.up) }
+    @objc func selectPaneDown(_ sender: Any?) { selectPane(.down) }
+
+    private enum Direction { case left, right, up, down }
+
+    /// Focuses the nearest pane in `direction`, preferring one that lines up
+    /// with the current pane.
+    private func selectPane(_ direction: Direction) {
+        guard let current = activePane else { return }
+        // Window coordinates: y grows upward.
+        let from = current.convert(current.bounds, to: nil)
+        var best: (pane: TerminalPane, score: CGFloat)?
+        for pane in panes where pane !== current {
+            let to = pane.convert(pane.bounds, to: nil)
+            let gap: CGFloat
+            let offset: CGFloat
+            switch direction {
+            case .left:  gap = from.minX - to.maxX; offset = abs(to.midY - from.midY)
+            case .right: gap = to.minX - from.maxX; offset = abs(to.midY - from.midY)
+            case .up:    gap = to.minY - from.maxY; offset = abs(to.midX - from.midX)
+            case .down:  gap = from.minY - to.maxY; offset = abs(to.midX - from.midX)
+            }
+            guard gap >= -2 else { continue }   // not in that direction
+            let score = gap * 4 + offset
+            if best == nil || score < best!.score { best = (pane, score) }
+        }
+        if let target = best?.pane {
+            target.focus()
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(selectPaneLeft(_:)), #selector(selectPaneRight(_:)),
+             #selector(selectPaneUp(_:)), #selector(selectPaneDown(_:)):
+            return panes.count > 1
+        default:
+            return true
+        }
+    }
+
+    // MARK: NSSplitViewDelegate
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
+        let before = splitView.arrangedSubviews[index].frame
+        return max(proposed, (splitView.isVertical ? before.minX : before.minY) + Self.minPaneLength)
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
+        let after = splitView.arrangedSubviews[index + 1].frame
+        return min(proposed, (splitView.isVertical ? after.maxX : after.maxY) - Self.minPaneLength)
+    }
+
+    // MARK: TerminalPaneDelegate
+
+    func paneTitleDidChange(_ pane: TerminalPane) {
+        // The title bar is hidden; keep the title for Mission Control / Window menu.
+        if pane === activePane { refreshFocusState() }
+    }
+
+    func paneProcessDidExit(_ pane: TerminalPane) {
+        guard pane.window === window else { return }
+        remove(pane)
     }
 
     // MARK: Appearance
 
     private func apply(_ config: Config) {
         let bg = config.backgroundColor
-        let fg = config.foregroundColor
-        if terminal.font != config.font { terminal.font = config.font }
-        terminal.nativeBackgroundColor = bg
-        terminal.nativeForegroundColor = fg
-        terminal.caretColor = config.cursorNSColor
-        terminal.selectedTextBackgroundColor = config.selectionColor
-        terminal.setCursorStyle(config.cursorStyle)
-        container.fillColor = bg
-        container.padding = NSSize(width: config.paddingX, height: config.paddingY)
-        container.bar.setTextColor(fg)
+        let all = panes
+        for pane in all {
+            pane.apply(config, split: all.count > 1)
+        }
+        func colorSplits(_ view: NSView) {
+            guard let split = view as? PaneSplitView else { return }
+            split.lineColor = config.foregroundColor.withAlphaComponent(0.18)
+            split.arrangedSubviews.forEach(colorSplits)
+        }
+        host.root.map(colorSplits)
+        host.fillColor = bg
         window?.backgroundColor = bg
         window?.appearance = NSAppearance(named: bg.isDark ? .darkAqua : .aqua)
+        refreshFocusState()
     }
 
     /// Window content size that fits `cols` x `rows` cells with current padding.
@@ -133,60 +352,20 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, Loca
         let font = config.font
         let cellW = ("W" as NSString).size(withAttributes: [.font: font]).width
         let cellH = ceil(font.ascender - font.descender + font.leading)
-        let top = DirectoryBar.height + config.paddingY
-        return NSSize(width: ceil(cellW * CGFloat(cols) + config.paddingX * 2),
+        let top = TerminalPane.topInset(config.paddingY)
+        return NSSize(width: ceil(cellW * CGFloat(cols) + config.paddingX + config.paddingRight),
                       height: ceil(cellH * CGFloat(rows) + top + config.paddingY))
-    }
-
-    // MARK: LocalProcessTerminalViewDelegate
-
-    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
-
-    func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
-        // The title bar is hidden; keep the title for Mission Control / Window menu.
-        window?.title = title.isEmpty ? "VTX" : title
-    }
-
-    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
-        guard let directory else { return }
-        DispatchQueue.main.async { [weak self] in
-            self?.updateDirectory(directory)
-        }
-    }
-
-    private func updateDirectory(_ raw: String) {
-        // OSC 7 payload is a file:// URL; tolerate a bare path too.
-        if raw.hasPrefix("/") {
-            container.bar.setDirectory(raw, host: nil)
-            return
-        }
-        guard let url = URL(string: raw), url.scheme == "file" else { return }
-        let path = url.path.isEmpty ? "/" : url.path
-        let host = url.host ?? ""
-        container.bar.setDirectory(path, host: Self.isLocal(host) ? nil : host)
-    }
-
-    private static func isLocal(_ host: String) -> Bool {
-        if host.isEmpty || host == "localhost" { return true }
-        func short(_ s: String) -> String {
-            s.lowercased().split(separator: ".").first.map(String.init) ?? s.lowercased()
-        }
-        return short(host) == short(localHost)
-    }
-
-    func processTerminated(source: TerminalView, exitCode: Int32?) {
-        DispatchQueue.main.async { [weak self] in
-            self?.processExited = true
-            self?.window?.close()
-        }
     }
 
     // MARK: Window
 
     func windowWillClose(_ notification: Notification) {
         configObserver = nil
-        if !processExited {
-            terminal.terminate()
+        appearanceObserver = nil
+        responderObserver = nil
+        for pane in panes {
+            pane.delegate = nil
+            pane.terminate()
         }
         onClose?(self)
     }

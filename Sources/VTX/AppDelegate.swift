@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ShellIntegration.install()
+        CommandMenu.ensureFile()   // first launch: the example right-click menu
         NSApp.mainMenu = makeMainMenu()
         newWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -65,21 +66,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return i
         }
 
-        _ = submenu("VTX", [
-            item("About VTX", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+        func arrow(_ key: Int) -> String { String(Character(UnicodeScalar(key)!)) }
+
+        _ = submenu("vtx", [
+            item("About vtx", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
             item("Settings…", #selector(showSettings(_:)), ",", target: self),
             .separator(),
-            item("Hide VTX", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide vtx", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
             .separator(),
-            item("Quit VTX", #selector(NSApplication.terminate(_:)), "q"),
+            item("Quit vtx", #selector(NSApplication.terminate(_:)), "q"),
         ])
         _ = submenu("Shell", [
             item("New Window", #selector(newWindow(_:)), "n", target: self),
+            item("Split Right", #selector(TerminalWindowController.splitRight(_:)), "d"),
+            item("Split Down", #selector(TerminalWindowController.splitDown(_:)), "d", [.command, .shift]),
             .separator(),
-            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+            item("Parent Directory", #selector(TerminalPane.goToParentDirectory(_:)), arrow(NSUpArrowFunctionKey)),
+            item("Previous Directory", #selector(TerminalPane.goToPreviousDirectory(_:)), "["),
+            item("Home Directory", #selector(TerminalPane.goToHomeDirectory(_:)), "h", [.command, .shift]),
+            .separator(),
+            item("Command Menu", #selector(TerminalPane.showCommandMenu(_:)), "p", [.command, .shift]),
+            item("Reveal Directory in Finder", #selector(TerminalPane.revealDirectoryInFinder(_:)), "r", [.command, .shift]),
+            item("Copy Directory Path", #selector(TerminalPane.copyDirectoryPath(_:)), "c", [.command, .option]),
+            item("Clear Terminal", #selector(TerminalPane.clearScrollback(_:)), "k"),
+            .separator(),
+            item("Close Pane", #selector(TerminalWindowController.closePane(_:)), "w"),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
         ])
         _ = submenu("Edit", [
             item("Copy", #selector(NSText.copy(_:)), "c"),
@@ -97,6 +112,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = submenu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
+            .separator(),
+            item("Select Pane Left", #selector(TerminalWindowController.selectPaneLeft(_:)), arrow(NSLeftArrowFunctionKey), [.command, .option]),
+            item("Select Pane Right", #selector(TerminalWindowController.selectPaneRight(_:)), arrow(NSRightArrowFunctionKey), [.command, .option]),
+            item("Select Pane Above", #selector(TerminalWindowController.selectPaneUp(_:)), arrow(NSUpArrowFunctionKey), [.command, .option]),
+            item("Select Pane Below", #selector(TerminalWindowController.selectPaneDown(_:)), arrow(NSDownArrowFunctionKey), [.command, .option]),
             .separator(),
             item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
         ])
