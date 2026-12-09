@@ -1,41 +1,112 @@
 # vtx
 
-A minimal macOS terminal in the spirit of urxvt: one window, the shell, and a
-quiet bar showing the working directory. Built on AppKit + [SwiftTerm].
+A minimal macOS terminal: a window, your shell, and a quiet bar showing the
+working directory. Native AppKit, built on [SwiftTerm], no Electron, no tabs,
+no sidebar, no account.
 
-## Build
+## Inspiration
 
-Requires the Swift toolchain (Command Line Tools are enough, no Xcode needed).
+vtx is modelled on [urxvt], the lean X11 terminal, and the habits of a tiling
+Linux desktop: the terminal should be a plain rectangle of text that starts
+instantly and stays out of the way. Most macOS terminals have grown into
+IDE-like apps; vtx goes the other way and adds only what earns its place:
+
+- the **working directory** always visible, reported by the shell itself
+  rather than guessed;
+- a **right-click command menu** in the style of [xmenu], driven by a plain
+  text file;
+- **fish-style suggestions** from your own history, without changing shells
+  or installing plugins;
+- **splits** for when one shell isn't enough, without a tab bar or a
+  multiplexer.
+
+It also respects what you already have: colors and cursor come from your
+Terminal.app default profile, and your shell startup files load unchanged.
+
+## Features
+
+- **Split panes.** Split right or down; each pane runs its own shell, starts in
+  the directory of the pane it was split from, and has its own directory bar.
+  Unfocused panes are dimmed. Closing a pane (or exiting its shell) collapses
+  the split.
+- **Directory bar.** Shows the current directory, or `host:/path` for a remote
+  shell that emits OSC 7 (e.g. over ssh). Drag it to move the window,
+  double-click to zoom, right-click to copy the path or reveal it in Finder.
+- **Directory shortcuts.** `cd ..`, `cd -` and `cd ~` from the keyboard; they
+  stay out of your shell history.
+- **Command menu.** Right-click (or ⇧⌘P) for a menu of your own commands from
+  `~/.config/vtx/menu`, with nesting, SF Symbol icons, and commands that run,
+  pre-type, or run in the background. See [Command menu](#command-menu).
+- **Autosuggestions (zsh).** As you type, vtx shows the rest of a matching
+  command in dim text. Suggestions prefer commands that succeeded in the
+  current directory, then anywhere, then your existing `~/.zsh_history`.
+  See [Autosuggestions](#autosuggestions).
+- **Terminal.app colors.** Background, foreground, ANSI palette, selection and
+  cursor come from your Terminal.app default profile, following light and dark
+  mode. Any of them can be overridden in Settings.
+- **Live settings.** Font, size, colors, cursor shape and blink, padding,
+  shell and suggestions, all applied instantly to every window.
+- **Shell integration** for zsh, bash and fish, installed automatically, with
+  no edits to your dotfiles.
+
+## Install
+
+Requires macOS 13+ and the Swift toolchain (Command Line Tools are enough, no
+Xcode needed).
 
 ```sh
+git clone https://github.com/kaugm/vtx.git
+cd vtx
 ./build-app.sh            # -> build/vtx.app
 ./build-app.sh --install  # also copies to /Applications
 ```
 
-## Use
+## Keyboard shortcuts
+
+### Windows and panes
 
 | Key | Action |
 |---|---|
 | ⌘N | New window |
-| ⌘D / ⇧⌘D | Split right (side by side) / split down (top and bottom); the new shell starts in the same directory |
-| ⌥⌘ ← → ↑ ↓ | Move focus to the pane in that direction (or click a pane) |
-| ⌘W / ⇧⌘W | Close pane (the window closes with its last pane) / close window |
-| ⌘↑ / ⌘[ / ⇧⌘H | `cd ..` / `cd -` / `cd ~` |
-| ⇧⌘P | Command menu (same as right-click) |
-| ⌘K | Clear terminal (screen and scrollback; also at the bottom of the right-click menu) |
-| ⇧⌘R / ⌥⌘C | Reveal directory in Finder / copy its path |
-| ⌘C / ⌘V / ⌘A | Copy / paste / select all |
-| ⌘+ / ⌘- / ⌘0 | Font size |
+| ⌘D | Split right (side by side) |
+| ⇧⌘D | Split down (top and bottom) |
+| ⌥⌘ ← → ↑ ↓ | Focus the pane in that direction (or click a pane) |
+| ⌘W | Close pane (the window closes with its last pane) |
+| ⇧⌘W | Close window |
+| ⌘M | Minimize |
 | ⌃⌘F | Full screen |
-| ⌘, | Settings (font, colors, cursor, padding, shell) |
+
+### Shell
+
+| Key | Action |
+|---|---|
+| ⌘↑ | `cd ..` |
+| ⌘[ | `cd -` (previous directory) |
+| ⇧⌘H | `cd ~` |
+| ⇧⌘P | Command menu (same as right-click) |
+| ⌘K | Clear terminal (screen and scrollback) |
+| ⇧⌘R | Reveal current directory in Finder |
+| ⌥⌘C | Copy current directory path |
+
+### Editing and view
+
+| Key | Action |
+|---|---|
+| ⌘C / ⌘V / ⌘A | Copy / paste / select all |
+| ⌘+ (or ⌘=) / ⌘- / ⌘0 | Bigger / smaller / default font size |
+| ⌘, | Settings |
+| ⌥ | Acts as Meta |
+
+### Autosuggestions
+
+| Key | Action |
+|---|---|
+| → / End / ⌃F | Accept the whole suggestion |
+| ⌥→ | Accept the next word |
 
 The `cd` shortcuts replace whatever is typed at the prompt, start with a space
 (so `HIST_IGNORE_SPACE` / `ignorespace` keep them out of history), and beep
 instead of typing while a full-screen program such as vim or less is open.
-
-The directory bar drags the window, double-click zooms, right-click copies the
-full path. Settings apply live and persist in `UserDefaults` (`dev.vtx.terminal`).
-Option acts as Meta.
 
 ## Command menu
 
@@ -64,16 +135,30 @@ The file is read on each right-click, so edits apply immediately. When a
 program has mouse reporting on (vim, tmux), right-click goes to it; hold Shift
 to get the menu.
 
-## Layout
+## Autosuggestions
 
-| File | Responsibility |
-|---|---|
-| `AppDelegate.swift` | Lifecycle, menus, windows |
-| `TerminalWindowController.swift` | Window chrome, padding layout, SwiftTerm delegate |
-| `DirectoryBar.swift` | Working-directory strip |
-| `CommandMenu.swift` | Right-click command menu: file format, parsing, running |
-| `ShellIntegration.swift` | Shell launch, environment, OSC 7 hooks |
-| `Config.swift` / `SettingsView.swift` | Persistent settings and their form |
+vtx keeps its own history of commands with the directory they ran in and their
+exit status (`~/Library/Application Support/vtx/history.jsonl`, up to 10,000
+entries). A suggestion is the newest command that starts with what you've
+typed and exited successfully, preferring the current directory. Until vtx has
+history of its own it also reads `~/.zsh_history` (read only), so suggestions
+work from the first day.
+
+Suggestions need the zsh integration, which reports the edit line to vtx; bash
+and fish don't show them. Nothing is shown while the cursor isn't at the end of
+the line, in vi command mode, or when a plugin such as zsh-autosuggestions is
+already showing one. Commands typed with a leading space are never recorded.
+Turn suggestions off in Settings.
+
+## Settings
+
+⌘, opens a small form: font (any installed monospaced font, SF Mono by
+default) and size; background, foreground, selection and cursor colors; cursor
+style and blink; left, right and vertical padding; shell (empty means your
+login shell); and suggestions. Colors you don't change come from your
+Terminal.app profile. Settings apply live and persist in `UserDefaults`
+(`dev.vtx.terminal`). **Restore Defaults** returns to the profile colors and
+default font and padding.
 
 ## Working directory detection
 
@@ -87,7 +172,21 @@ from its own hooks: no polling. Scripts are written to
 - **bash**: `--rcfile` replays the login files, then prepends to `PROMPT_COMMAND`.
 - **fish**: a `vendor_conf.d` snippet found through `XDG_DATA_DIRS`.
 
-A remote shell that emits OSC 7 (e.g. over ssh) shows as `host:/path`.
+## Source layout
+
+| File | Responsibility |
+|---|---|
+| `AppDelegate.swift` | Lifecycle, menus, windows |
+| `TerminalWindowController.swift` | Window chrome, split tree, pane focus |
+| `TerminalPane.swift` | One shell: terminal view, directory bar, Shell-menu commands |
+| `DirectoryBar.swift` | Working-directory strip |
+| `CommandMenu.swift` | Right-click command menu: file format, parsing, running |
+| `Autosuggest.swift` | Dim suggestion text at the prompt and its keys |
+| `CommandHistory.swift` | Recorded commands and suggestion ranking |
+| `ShellIntegration.swift` | Shell launch, environment, OSC 7 and prompt hooks |
+| `TerminalProfile.swift` | Reads Terminal.app's default profile |
+| `Config.swift` / `SettingsView.swift` | Persistent settings and their form |
 
 [SwiftTerm]: https://github.com/migueldeicaza/SwiftTerm
+[urxvt]: http://software.schmorp.de/pkg/rxvt-unicode.html
 [xmenu]: https://github.com/phillbush/xmenu
