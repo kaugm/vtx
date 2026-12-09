@@ -23,6 +23,9 @@ IDE-like apps; vtx goes the other way and adds only what earns its place:
 It also respects what you already have: colors and cursor come from your
 Terminal.app default profile, and your shell startup files load unchanged.
 
+The name also nods to the DEC [VT100], the 1978 video terminal whose escape
+sequences every terminal emulator, vtx included, still speaks.
+
 ## Features
 
 - **Split panes.** Split in any direction; each pane runs its own shell, starts in
@@ -72,8 +75,6 @@ cd vtx
 | ⌥⌘ ← → ↑ ↓ | Focus the pane in that direction (or click a pane) |
 | ⌘W | Close pane (the window closes with its last pane) |
 | ⇧⌘W | Close window |
-| ⌘M | Minimize |
-| ⌃⌘F | Full screen |
 
 ### Shell
 
@@ -84,8 +85,8 @@ cd vtx
 | ⇧⌘H | `cd ~` |
 | ⇧⌘P | Command menu (same as right-click) |
 | ⌘K | Clear terminal (screen and scrollback) |
-| ⇧⌘R | Reveal current directory in Finder |
-| ⌥⌘C | Copy current directory path |
+| ⌃⌘F | Reveal current directory in Finder |
+| ⌃⌘C | Copy current directory path |
 
 ### Editing and view
 
@@ -189,3 +190,4 @@ from its own hooks: no polling. Scripts are written to
 [SwiftTerm]: https://github.com/migueldeicaza/SwiftTerm
 [urxvt]: http://software.schmorp.de/pkg/rxvt-unicode.html
 [xmenu]: https://github.com/phillbush/xmenu
+[VT100]: https://en.wikipedia.org/wiki/VT100

@@ -91,8 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Home Directory", #selector(TerminalPane.goToHomeDirectory(_:)), "h", [.command, .shift]),
             .separator(),
             item("Command Menu", #selector(TerminalPane.showCommandMenu(_:)), "p", [.command, .shift]),
-            item("Reveal Directory in Finder", #selector(TerminalPane.revealDirectoryInFinder(_:)), "r", [.command, .shift]),
-            item("Copy Directory Path", #selector(TerminalPane.copyDirectoryPath(_:)), "c", [.command, .option]),
+            item("Reveal Directory in Finder", #selector(TerminalPane.revealDirectoryInFinder(_:)), "f", [.command, .control]),
+            item("Copy Directory Path", #selector(TerminalPane.copyDirectoryPath(_:)), "c", [.command, .control]),
             item("Clear Terminal", #selector(TerminalPane.clearScrollback(_:)), "k"),
             .separator(),
             item("Close Pane", #selector(TerminalWindowController.closePane(_:)), "w"),
@@ -108,11 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Bigger", #selector(biggerFont(_:)), "=", target: self).hiddenAlternate(),
             item("Smaller", #selector(smallerFont(_:)), "-", target: self),
             item("Actual Size", #selector(resetFont(_:)), "0", target: self),
-            .separator(),
-            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         let window = submenu("Window", [
-            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
             item("Select Pane Left", #selector(TerminalWindowController.selectPaneLeft(_:)), arrow(NSLeftArrowFunctionKey), [.command, .option]),

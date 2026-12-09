@@ -47,7 +47,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         let config = Config.shared
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false)
         window.titlebarAppearsTransparent = true
@@ -56,7 +56,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(button)?.isHidden = true
         }
-        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.collectionBehavior.insert(.fullScreenNone)
         window.tabbingMode = .disallowed
         window.contentView = host
         window.isRestorable = false
