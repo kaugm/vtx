@@ -25,7 +25,7 @@ Terminal.app default profile, and your shell startup files load unchanged.
 
 ## Features
 
-- **Split panes.** Split right or down; each pane runs its own shell, starts in
+- **Split panes.** Split in any direction; each pane runs its own shell, starts in
   the directory of the pane it was split from, and has its own directory bar.
   Unfocused panes are dimmed. Closing a pane (or exiting its shell) collapses
   the split.
@@ -68,8 +68,7 @@ cd vtx
 | Key | Action |
 |---|---|
 | ⌘N | New window |
-| ⌘D | Split right (side by side) |
-| ⇧⌘D | Split down (top and bottom) |
+| ⌃⌘ ← → ↑ ↓ | Split the pane; the new one appears on that side |
 | ⌥⌘ ← → ↑ ↓ | Focus the pane in that direction (or click a pane) |
 | ⌘W | Close pane (the window closes with its last pane) |
 | ⇧⌘W | Close window |

@@ -81,8 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
         _ = submenu("Shell", [
             item("New Window", #selector(newWindow(_:)), "n", target: self),
-            item("Split Right", #selector(TerminalWindowController.splitRight(_:)), "d"),
-            item("Split Down", #selector(TerminalWindowController.splitDown(_:)), "d", [.command, .shift]),
+            item("Split Left", #selector(TerminalWindowController.splitLeft(_:)), arrow(NSLeftArrowFunctionKey), [.command, .control]),
+            item("Split Right", #selector(TerminalWindowController.splitRight(_:)), arrow(NSRightArrowFunctionKey), [.command, .control]),
+            item("Split Up", #selector(TerminalWindowController.splitUp(_:)), arrow(NSUpArrowFunctionKey), [.command, .control]),
+            item("Split Down", #selector(TerminalWindowController.splitDown(_:)), arrow(NSDownArrowFunctionKey), [.command, .control]),
             .separator(),
             item("Parent Directory", #selector(TerminalPane.goToParentDirectory(_:)), arrow(NSUpArrowFunctionKey)),
             item("Previous Directory", #selector(TerminalPane.goToPreviousDirectory(_:)), "["),

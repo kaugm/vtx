@@ -26,8 +26,9 @@ private final class PaneHostView: NSView {
     }
 }
 
-/// One window: a tree of terminal panes split side by side (Split Right,
-/// ⌘D) or top and bottom (Split Down, ⇧⌘D). ⌘W closes the focused pane and
+/// One window: a tree of terminal panes split side by side or top and
+/// bottom. ⌃⌘ and an arrow splits the focused pane, the new one appearing on
+/// that side; ⌥⌘ and an arrow moves focus that way. ⌘W closes the focused pane and
 /// the window with its last one; ⌥⌘ and an arrow moves focus between panes.
 final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSplitViewDelegate, NSMenuItemValidation, TerminalPaneDelegate {
     private let host = PaneHostView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
@@ -142,12 +143,15 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
 
     // MARK: Splitting
 
-    /// Side by side; the new pane goes to the right.
-    @objc func splitRight(_ sender: Any?) { split(vertical: true) }
-    /// Top and bottom; the new pane goes below.
-    @objc func splitDown(_ sender: Any?) { split(vertical: false) }
+    // The new pane appears on the side named.
+    @objc func splitLeft(_ sender: Any?) { split(vertical: true, before: true) }
+    @objc func splitRight(_ sender: Any?) { split(vertical: true, before: false) }
+    @objc func splitUp(_ sender: Any?) { split(vertical: false, before: true) }
+    @objc func splitDown(_ sender: Any?) { split(vertical: false, before: false) }
 
-    private func split(vertical: Bool) {
+    /// `vertical`: side by side (else top and bottom). `before`: the new pane
+    /// goes left of or above the current one (else right of or below).
+    private func split(vertical: Bool, before: Bool) {
         guard let current = activePane else { return }
         let length = vertical ? current.bounds.width : current.bounds.height
         guard length >= Self.minPaneLength * 2 + 1 else {
@@ -159,14 +163,15 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
 
         if let parent = current.superview as? PaneSplitView, parent.isVertical == vertical {
             let index = parent.arrangedSubviews.firstIndex(of: current) ?? parent.arrangedSubviews.count - 1
-            parent.insertArrangedSubview(pane, at: index + 1)
+            parent.insertArrangedSubview(pane, at: before ? index : index + 1)
             parent.adjustSubviews()
             parent.equalize()
         } else {
             let split = makeSplit(vertical: vertical)
             replace(current, with: split)
-            split.addArrangedSubview(current)
-            split.addArrangedSubview(pane)
+            for view in before ? [pane, current] : [current, pane] {
+                split.addArrangedSubview(view)
+            }
             split.adjustSubviews()
             split.equalize()
         }
