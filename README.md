@@ -43,6 +43,10 @@ sequences every terminal emulator, vtx included, still speaks.
 - **Command menu.** Right-click (or ⇧⌘P) for a menu of your own commands from
   `~/.config/vtx/menu`, with nesting, SF Symbol icons, and commands that run,
   pre-type, or run in the background. See [Command menu](#command-menu).
+- **History menu.** Recent commands from vtx and `~/.zsh_history`, newest
+  first, in the menu bar, the right-click menu and at the mouse with ⌘Y.
+  Click one to run it again; hold ⌥ to type it without running so you can
+  edit it first. A submenu lists commands run in the current directory.
 - **Autosuggestions (zsh).** As you type, vtx shows the rest of a matching
   command in dim text. Suggestions prefer commands that succeeded in the
   current directory, then anywhere, then your existing `~/.zsh_history`.
@@ -87,6 +91,7 @@ cd vtx
 | ⌘[ | `cd -` (previous directory) |
 | ⇧⌘H | `cd ~` |
 | ⇧⌘P | Command menu (same as right-click) |
+| ⌘Y | History menu at the mouse |
 | ⌘K | Clear terminal (screen and scrollback) |
 | ⌃⌘F | Reveal current directory in Finder |
 | ⌃⌘C | Copy current directory path |
@@ -184,6 +189,7 @@ from its own hooks: no polling. Scripts are written to
 | `TerminalPane.swift` | One shell: terminal view, title bar, Shell-menu commands |
 | `TitleBar.swift` | Strip above each pane: running command, directory menu |
 | `CommandMenu.swift` | Right-click command menu: file format, parsing, running |
+| `HistoryMenu.swift` | Recent commands to replay (menu bar, right-click, ⌘Y) |
 | `Autosuggest.swift` | Dim suggestion text at the prompt and its keys |
 | `CommandHistory.swift` | Recorded commands and suggestion ranking |
 | `ShellIntegration.swift` | Shell launch, environment, OSC 7 and prompt hooks |

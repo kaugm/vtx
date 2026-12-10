@@ -98,7 +98,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
     }
 
     /// The pane holding keyboard focus, else the one that last had it.
-    private var activePane: TerminalPane? {
+    var activePane: TerminalPane? {
         var view = window?.firstResponder as? NSView
         while let v = view {
             if let pane = v as? TerminalPane { return pane }

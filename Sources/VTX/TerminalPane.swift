@@ -140,6 +140,12 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
         menu.autoenablesItems = true
         menu.allowsContextMenuPlugIns = false   // no Services items
         if #available(macOS 15.2, *) { menu.automaticallyInsertsWritingToolsItems = false }
+        let history = NSMenuItem(title: "History", action: nil, keyEquivalent: "")
+        history.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
+        history.submenu = NSMenu(title: "History")
+        HistoryMenu.populate(history.submenu!, directory: localDirectory, target: self)
+        menu.addItem(history)
+        menu.addItem(.separator())
         if let entries = CommandMenu.load(), !entries.isEmpty {
             CommandMenu.add(entries, to: menu, target: self, action: #selector(runMenuCommand(_:)))
             menu.addItem(.separator())
@@ -154,7 +160,16 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
     }
 
     @objc func showCommandMenu(_ sender: Any?) {
-        let menu = makeContextMenu()
+        popUp(makeContextMenu())
+    }
+
+    @objc func showHistoryMenu(_ sender: Any?) {
+        let menu = NSMenu(title: "History")
+        HistoryMenu.populate(menu, directory: localDirectory, target: self)
+        popUp(menu)
+    }
+
+    private func popUp(_ menu: NSMenu) {
         // At the mouse if it's over the terminal, else its top-left corner.
         let mouse = terminal.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
         let at = terminal.bounds.contains(mouse) ? mouse : NSPoint(x: 0, y: terminal.bounds.maxY)
@@ -172,6 +187,20 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
         focus()
     }
 
+    /// Runs a command picked from the History menu, replacing the line.
+    @objc func replayHistoryCommand(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? String else { return }
+        replaceLine(with: command + "\r")
+        focus()
+    }
+
+    /// Types a command from the History menu without running it.
+    @objc func editHistoryCommand(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? String else { return }
+        replaceLine(with: command)
+        focus()
+    }
+
     private func sendToShell(_ text: String) {
         terminal.send(data: ArraySlice(Array(text.utf8)))
     }
@@ -182,12 +211,18 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
     /// leading space keeps it out of history with HIST_IGNORE_SPACE or
     /// HISTCONTROL=ignorespace. Refused while a full-screen program runs.
     private func runAtPrompt(_ command: String) {
+        replaceLine(with: " " + command + "\r")
+    }
+
+    /// Clears what is typed at the prompt, then sends `text`. Refused while
+    /// a full-screen program runs.
+    private func replaceLine(with text: String) {
         guard !terminal.isAlternateScreen else {
             NSSound.beep()
             return
         }
         // ^E ^U: end of line, then kill the line (emacs keymap, the default).
-        sendToShell("\u{05}\u{15} " + command + "\r")
+        sendToShell("\u{05}\u{15}" + text)
     }
 
     @objc func goToParentDirectory(_ sender: Any?) { runAtPrompt("cd ..") }

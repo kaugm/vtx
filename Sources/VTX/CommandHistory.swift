@@ -24,6 +24,10 @@ final class CommandHistory {
     /// Newest last. Main thread only.
     private var entries: [Entry] = []
     private var imported: [String] = []
+    /// Time of each `imported` command, when the file has extended history.
+    private var importedTimes: [Double?] = []
+    /// Modification date and size of ~/.zsh_history when last read.
+    private var importedStamp: (Date, Int)?
     private var loaded = false
     private let io = DispatchQueue(label: "vtx.history")
 
@@ -67,6 +71,40 @@ final class CommandHistory {
         return imported.last(where: fits)
     }
 
+    // MARK: Replaying
+
+    /// Distinct commands, newest first: vtx's own history and ~/.zsh_history
+    /// merged by time, so commands from other terminals show up too. With a
+    /// `directory`, only vtx's commands that ran there (zsh doesn't record it).
+    func recent(limit: Int, directory: String? = nil) -> [String] {
+        load()
+        refreshImported()
+        var seen = Set<String>()
+        var out: [String] = []
+        func take(_ c: String) -> Bool {
+            if seen.insert(c).inserted { out.append(c) }
+            return out.count >= limit
+        }
+        let own = entries.reversed().filter { directory == nil || $0.d == directory }
+        if directory != nil {
+            for e in own where take(e.c) { break }
+            return out
+        }
+        // Merge newest first; zsh entries without a time rank after vtx's.
+        var i = own.startIndex
+        var j = imported.count - 1
+        while i < own.endIndex || j >= 0 {
+            let useOwn: Bool
+            if i == own.endIndex { useOwn = false }
+            else if j < 0 { useOwn = true }
+            else { useOwn = own[i].t >= (importedTimes[j] ?? -.infinity) }
+            let c: String
+            if useOwn { c = own[i].c; i = own.index(after: i) } else { c = imported[j]; j -= 1 }
+            if take(c) { break }
+        }
+        return out
+    }
+
     /// One line, no control characters: safe to type into the shell.
     static func isSuggestable(_ command: String) -> Bool {
         !command.trimmingCharacters(in: .whitespaces).isEmpty
@@ -85,7 +123,25 @@ final class CommandHistory {
             }
             if entries.count > Self.maxEntries { entries.removeFirst(entries.count - Self.maxEntries) }
         }
-        imported = Self.readZshHistory()
+        refreshImported()
+    }
+
+    /// Re-reads ~/.zsh_history when it has changed since the last read.
+    private func refreshImported() {
+        let path = Self.zshHistoryPath
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        let stamp = (attrs?[.modificationDate] as? Date ?? .distantPast,
+                     (attrs?[.size] as? NSNumber)?.intValue ?? 0)
+        if let old = importedStamp, old == stamp { return }
+        importedStamp = stamp
+        let read = Self.readZshHistory(path)
+        imported = read.map(\.command)
+        importedTimes = read.map(\.time)
+    }
+
+    private static var zshHistoryPath: String {
+        ProcessInfo.processInfo.environment["HISTFILE"]
+            ?? (NSHomeDirectory() as NSString).appendingPathComponent(".zsh_history")
     }
 
     private static func append(_ e: Entry) {
@@ -118,9 +174,7 @@ final class CommandHistory {
     /// ~/.zsh_history, newest last, deduplicated. Handles the extended
     /// format (`: <time>:<duration>;command`), backslash-continued lines, and
     /// zsh's "metafied" bytes.
-    private static func readZshHistory() -> [String] {
-        let env = ProcessInfo.processInfo.environment
-        let path = env["HISTFILE"] ?? (NSHomeDirectory() as NSString).appendingPathComponent(".zsh_history")
+    private static func readZshHistory(_ path: String) -> [(command: String, time: Double?)] {
         guard let raw = FileManager.default.contents(atPath: path) else { return [] }
 
         var bytes = [UInt8]()
@@ -133,11 +187,15 @@ final class CommandHistory {
         }
         let text = String(decoding: bytes, as: UTF8.self)
 
-        var commands: [String] = []
+        var commands: [(command: String, time: Double?)] = []
         var pending = ""
+        var time: Double?
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             var l = Substring(line)
+            if pending.isEmpty { time = nil }
             if pending.isEmpty, l.hasPrefix(": "), let semi = l.firstIndex(of: ";") {
+                // ": <start>:<elapsed>;command"
+                time = Double(l.dropFirst(2).prefix(while: \.isNumber))
                 l = l[l.index(after: semi)...]
             }
             if l.hasSuffix("\\") {
@@ -146,12 +204,12 @@ final class CommandHistory {
             }
             let command = pending + l
             pending = ""
-            if isSuggestable(command) { commands.append(command) }
+            if isSuggestable(command) { commands.append((command, time)) }
         }
 
         var seen = Set<String>()
-        var out: [String] = []
-        for c in commands.reversed() where seen.insert(c).inserted {
+        var out: [(command: String, time: Double?)] = []
+        for c in commands.reversed() where seen.insert(c.command).inserted {
             out.append(c)
             if out.count == maxImported { break }
         }

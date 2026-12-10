@@ -1,6 +1,6 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var controllers: [TerminalWindowController] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -47,6 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Menu
 
+    /// The History menu, rebuilt on open so it shows the latest commands.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let controller = NSApp.keyWindow?.windowController as? TerminalWindowController
+        HistoryMenu.populate(menu, directory: controller?.activePane?.localDirectory, target: nil)
+    }
+
     private func makeMainMenu() -> NSMenu {
         let main = NSMenu()
 
@@ -91,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Home Directory", #selector(TerminalPane.goToHomeDirectory(_:)), "h", [.command, .shift]),
             .separator(),
             item("Command Menu", #selector(TerminalPane.showCommandMenu(_:)), "p", [.command, .shift]),
+            item("History Menu", #selector(TerminalPane.showHistoryMenu(_:)), "y"),
             item("Reveal Directory in Finder", #selector(TerminalPane.revealDirectoryInFinder(_:)), "f", [.command, .control]),
             item("Copy Directory Path", #selector(TerminalPane.copyDirectoryPath(_:)), "c", [.command, .control]),
             item("Clear Terminal", #selector(TerminalPane.clearScrollback(_:)), "k"),
@@ -109,6 +116,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Smaller", #selector(smallerFont(_:)), "-", target: self),
             item("Actual Size", #selector(resetFont(_:)), "0", target: self),
         ])
+        // Filled each time it opens, from the focused pane's history.
+        let history = submenu("History", [])
+        history.delegate = self
         let window = submenu("Window", [
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
