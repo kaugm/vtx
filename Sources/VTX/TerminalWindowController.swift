@@ -336,7 +336,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
     @objc func moveDividerUp(_ sender: Any?) { moveDivider(.up) }
     @objc func moveDividerDown(_ sender: Any?) { moveDivider(.down) }
 
-    /// Moves one of the focused pane's dividers one cell in `direction`: the
+    /// Moves one of the focused pane's dividers two cells in `direction`: the
     /// divider on that side of the pane, or, when the pane has none there (it
     /// touches the window edge), the one on the other side. Does nothing when
     /// no divider runs that way or it can't move further.
@@ -361,7 +361,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         guard let (split, index) = towardsStart ? (before ?? after) : (after ?? before) else { return }
 
         let cell = Self.cellSize(for: Config.shared)
-        let step = vertical ? cell.width : cell.height
+        let step = 2 * (vertical ? cell.width : cell.height)
         let views = split.arrangedSubviews
         let first = views[index].frame, second = views[index + 1].frame
         let position = vertical ? first.maxX : first.maxY

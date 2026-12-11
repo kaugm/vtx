@@ -83,7 +83,7 @@ cd vtx
 | ⌘N | New window |
 | ⌃⌘ ← → ↑ ↓ | Split the pane; the new one appears on that side |
 | ⌥⌘ ← → ↑ ↓ | Focus the pane in that direction (or click a pane) |
-| ⌃⌥ ← → ↑ ↓ | Move the focused pane's divider one cell that way; with a divider on each side, the one on that side |
+| ⌃⌥ ← → ↑ ↓ | Move the focused pane's divider two cells that way; with a divider on each side, the one on that side |
 | ⌘W | Close pane (the window closes with its last pane) |
 | ⇧⌘W | Close window |
 
