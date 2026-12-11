@@ -28,13 +28,15 @@ private final class PaneHostView: NSView {
 
 /// One window: a tree of terminal panes split side by side or top and
 /// bottom. ⌃⌘ and an arrow splits the focused pane, the new one appearing on
-/// that side; ⌥⌘ and an arrow moves focus that way. ⌘W closes the focused pane and
-/// the window with its last one; ⌥⌘ and an arrow moves focus between panes.
+/// that side; ⌥⌘ and an arrow moves focus that way; ⌃⌥ and an arrow moves a
+/// divider of the focused pane. ⌘W closes the focused pane and the window
+/// with its last one.
 final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSplitViewDelegate, NSMenuItemValidation, TerminalPaneDelegate {
     private let host = PaneHostView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
     private var configObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var responderObserver: AnyCancellable?
+    private var keyMonitor: Any?
     /// The pane that last had focus; keeps menu commands working while
     /// focus is briefly elsewhere (a popup menu, the title bar).
     private weak var lastActivePane: TerminalPane?
@@ -81,6 +83,16 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
             .sink { [weak self] _ in self?.apply(Config.shared) }
         responderObserver = window.publisher(for: \.firstResponder)
             .sink { [weak self] responder in self?.firstResponderChanged(responder) }
+        // ⌃⌥ and an arrow has no ⌘, so the terminal would take it for its
+        // program before the menu sees it: catch it first.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.control, .option],
+                  let direction = Self.arrowDirection(event.keyCode)
+            else { return event }
+            self.moveDivider(direction)
+            return nil
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -300,6 +312,16 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
 
     // MARK: Moving dividers
 
+    private static func arrowDirection(_ keyCode: UInt16) -> Direction? {
+        switch keyCode {
+        case 123: return .left
+        case 124: return .right
+        case 125: return .down
+        case 126: return .up
+        default: return nil
+        }
+    }
+
     @objc func moveDividerLeft(_ sender: Any?) { moveDivider(.left) }
     @objc func moveDividerRight(_ sender: Any?) { moveDivider(.right) }
     @objc func moveDividerUp(_ sender: Any?) { moveDivider(.up) }
@@ -419,6 +441,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         configObserver = nil
         appearanceObserver = nil
         responderObserver = nil
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
         for pane in panes {
             pane.delegate = nil
             pane.terminate()
