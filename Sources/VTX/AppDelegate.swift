@@ -41,6 +41,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SettingsWindowController.shared.window?.makeKeyAndOrderFront(nil)
     }
 
+    /// The standard About panel, with a one-line description under the
+    /// version. Name, icon, version and copyright come from Info.plist (see
+    /// build-app.sh); only the description lives here, as the panel's credits.
+    /// The build number is left out so the panel reads "Version 1.0.0" rather
+    /// than repeating it in parentheses.
+    @objc func showAbout(_ sender: Any?) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let credits = NSAttributedString(
+            string: "Minimal macOS terminal emulator built for Cloud and AI engineers",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: paragraph,
+            ])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .version: ""])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @objc func biggerFont(_ sender: Any?) { Config.shared.fontSize = min(72, Config.shared.fontSize + 1) }
     @objc func smallerFont(_ sender: Any?) { Config.shared.fontSize = max(6, Config.shared.fontSize - 1) }
     @objc func resetFont(_ sender: Any?) { Config.shared.fontSize = Config.defaultFontSize }
@@ -75,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         func arrow(_ key: Int) -> String { String(Character(UnicodeScalar(key)!)) }
 
         _ = submenu("vtx", [
-            item("About vtx", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("About vtx", #selector(showAbout(_:)), target: self),
             .separator(),
             item("Settings…", #selector(showSettings(_:)), ",", target: self),
             .separator(),
