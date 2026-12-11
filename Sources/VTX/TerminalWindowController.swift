@@ -298,10 +298,56 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         }
     }
 
+    // MARK: Moving dividers
+
+    @objc func moveDividerLeft(_ sender: Any?) { moveDivider(.left) }
+    @objc func moveDividerRight(_ sender: Any?) { moveDivider(.right) }
+    @objc func moveDividerUp(_ sender: Any?) { moveDivider(.up) }
+    @objc func moveDividerDown(_ sender: Any?) { moveDivider(.down) }
+
+    /// Moves one of the focused pane's dividers one cell in `direction`: the
+    /// divider on that side of the pane, or, when the pane has none there (it
+    /// touches the window edge), the one on the other side. Does nothing when
+    /// no divider runs that way or it can't move further.
+    private func moveDivider(_ direction: Direction) {
+        guard let current = activePane else { return }
+        let vertical = direction == .left || direction == .right
+        // Left/up is towards lower indexes: split views lay out their children
+        // left to right and top to bottom.
+        let towardsStart = direction == .left || direction == .up
+
+        // The nearest divider on each side of the pane, walking up the tree.
+        var before: (split: PaneSplitView, index: Int)?
+        var after: (split: PaneSplitView, index: Int)?
+        var child: NSView = current
+        while let split = child.superview as? PaneSplitView, before == nil || after == nil {
+            if split.isVertical == vertical, let i = split.arrangedSubviews.firstIndex(of: child) {
+                if before == nil, i > 0 { before = (split, i - 1) }
+                if after == nil, i < split.arrangedSubviews.count - 1 { after = (split, i) }
+            }
+            child = split
+        }
+        guard let (split, index) = towardsStart ? (before ?? after) : (after ?? before) else { return }
+
+        let cell = Self.cellSize(for: Config.shared)
+        let step = vertical ? cell.width : cell.height
+        let views = split.arrangedSubviews
+        let first = views[index].frame, second = views[index + 1].frame
+        let position = vertical ? first.maxX : first.maxY
+        let lowest = (vertical ? first.minX : first.minY) + Self.minPaneLength
+        let highest = (vertical ? second.maxX : second.maxY) - Self.minPaneLength
+        // Split views are flipped, so up is towards a smaller y, like left.
+        let target = towardsStart ? max(position - step, lowest) : min(position + step, highest)
+        guard towardsStart ? target < position - 0.5 : target > position + 0.5 else { return }
+        split.setPosition(target, ofDividerAt: index)
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(selectPaneLeft(_:)), #selector(selectPaneRight(_:)),
-             #selector(selectPaneUp(_:)), #selector(selectPaneDown(_:)):
+             #selector(selectPaneUp(_:)), #selector(selectPaneDown(_:)),
+             #selector(moveDividerLeft(_:)), #selector(moveDividerRight(_:)),
+             #selector(moveDividerUp(_:)), #selector(moveDividerDown(_:)):
             return panes.count > 1
         default:
             return true
@@ -354,12 +400,17 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
 
     /// Window content size that fits `cols` x `rows` cells with current padding.
     private static func contentSize(for config: Config, cols: Int, rows: Int) -> NSSize {
-        let font = config.font
-        let cellW = ("W" as NSString).size(withAttributes: [.font: font]).width
-        let cellH = ceil(font.ascender - font.descender + font.leading)
+        let cell = cellSize(for: config)
         let top = TerminalPane.topInset(config.paddingY)
-        return NSSize(width: ceil(cellW * CGFloat(cols) + config.paddingX + config.paddingRight),
-                      height: ceil(cellH * CGFloat(rows) + top + config.paddingY))
+        return NSSize(width: ceil(cell.width * CGFloat(cols) + config.paddingX + config.paddingRight),
+                      height: ceil(cell.height * CGFloat(rows) + top + config.paddingY))
+    }
+
+    /// The size of one character cell in the configured font.
+    private static func cellSize(for config: Config) -> NSSize {
+        let font = config.font
+        return NSSize(width: ("W" as NSString).size(withAttributes: [.font: font]).width,
+                      height: ceil(font.ascender - font.descender + font.leading))
     }
 
     // MARK: Window

@@ -80,6 +80,7 @@ cd vtx
 | ⌘N | New window |
 | ⌃⌘ ← → ↑ ↓ | Split the pane; the new one appears on that side |
 | ⌥⌘ ← → ↑ ↓ | Focus the pane in that direction (or click a pane) |
+| ⇧⌃⌘ ← → ↑ ↓ | Move the focused pane's divider one cell that way; with a divider on each side, the one on that side |
 | ⌘W | Close pane (the window closes with its last pane) |
 | ⇧⌘W | Close window |
 
@@ -92,6 +93,7 @@ cd vtx
 | ⇧⌘H | `cd ~` |
 | ⇧⌘P | Command menu (same as right-click) |
 | ⌘Y | History menu at the mouse |
+| ⌥ (in the History menu) | Edit the chosen command before running it |
 | ⌘K | Clear terminal (screen and scrollback) |
 | ⌃⌘F | Reveal current directory in Finder |
 | ⌃⌘C | Copy current directory path |
@@ -104,6 +106,14 @@ cd vtx
 | ⌘+ (or ⌘=) / ⌘- / ⌘0 | Bigger / smaller / default font size |
 | ⌘, | Settings |
 | ⌥ | Acts as Meta |
+
+### App
+
+| Key | Action |
+|---|---|
+| ⌘H | Hide vtx |
+| ⌥⌘H | Hide other apps |
+| ⌘Q | Quit vtx |
 
 ### Autosuggestions
 

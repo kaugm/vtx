@@ -127,6 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item("Select Pane Above", #selector(TerminalWindowController.selectPaneUp(_:)), arrow(NSUpArrowFunctionKey), [.command, .option]),
             item("Select Pane Below", #selector(TerminalWindowController.selectPaneDown(_:)), arrow(NSDownArrowFunctionKey), [.command, .option]),
             .separator(),
+            item("Move Divider Left", #selector(TerminalWindowController.moveDividerLeft(_:)), arrow(NSLeftArrowFunctionKey), [.command, .control, .shift]),
+            item("Move Divider Right", #selector(TerminalWindowController.moveDividerRight(_:)), arrow(NSRightArrowFunctionKey), [.command, .control, .shift]),
+            item("Move Divider Up", #selector(TerminalWindowController.moveDividerUp(_:)), arrow(NSUpArrowFunctionKey), [.command, .control, .shift]),
+            item("Move Divider Down", #selector(TerminalWindowController.moveDividerDown(_:)), arrow(NSDownArrowFunctionKey), [.command, .control, .shift]),
+            .separator(),
             item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
         ])
         NSApp.windowsMenu = window
