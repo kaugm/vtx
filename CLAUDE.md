@@ -5,9 +5,12 @@ A minimalistic terminal emulator for MacOS inspired by urxvt with native feature
 
 - **Swift 5.9** (Swift Package Manager, `swift-tools-version:5.9`), single executable target `vtx`.
 - **AppKit** for windows, menus, views and split panes; **SwiftUI** only for the Settings form (`SettingsView.swift`), hosted in an `NSWindowController`. **Combine** for `Config` change observation.
-- **[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)** for terminal emulation and the PTY (`LocalProcessTerminalView`). This is the only direct dependency; `Package.resolved` also pins its transitive deps.
+- **[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)** for terminal emulation and the PTY (`LocalProcessTerminalView`).
+- **[swift-cmark](https://github.com/swiftlang/swift-cmark)** (cmark-gfm) renders GitHub-flavored Markdown to HTML for the Markdown preview.
+- These two are the only direct dependencies; `Package.resolved` also pins their transitive deps.
 - **Target: macOS 13+**. Builds with the Command Line Tools; Xcode is not required and there is no `.xcodeproj`.
-- No Electron, no web views, no third-party UI libraries. Keep it that way.
+- **WebKit** (`WKWebView`) only for the Markdown preview (`MarkdownPane.swift`), with the page's own JavaScript turned off; vtx updates the page itself through `callAsyncJavaScript`.
+- No Electron, no third-party UI libraries, and no web views anywhere but the Markdown preview. Keep it that way.
 
 ## Commands
 
@@ -42,7 +45,9 @@ Sources/VTX/
   main.swift                     Entry point: NSApplication setup, AutoFill defaults
   AppDelegate.swift              Lifecycle, menu bar, windows
   TerminalWindowController.swift Window chrome, split tree, pane focus, divider moves
+  Pane.swift                     Base class for split-tree leaves: title bar and content
   TerminalPane.swift             One shell: terminal view, title bar, Shell-menu commands
+  MarkdownPane.swift             Markdown preview opened by `vmd`: cmark-gfm rendering, file watching
   TitleBar.swift                 Strip above each pane: running command, directory menu
   CommandMenu.swift              Right-click menu (~/.config/vtx/menu), plus VTXTerminalView subclass
   HistoryMenu.swift              Recent commands to replay (menu bar, right-click, ⌘Y)
@@ -61,7 +66,7 @@ Runtime files: shell scripts in `~/Library/Application Support/vtx/shell-integra
 
 - **Minimalism is the product.** No tabs, sidebars, accounts, telemetry or IDE features. A new feature must earn its place; when unsure, ask before adding it.
 - **Never modify the user's dotfiles or shell history.** Shell integration is injected at launch (zsh `ZDOTDIR` bootstrap, bash `--rcfile`, fish `vendor_conf.d`) and must load the user's own startup files unchanged. `~/.zsh_history` is read-only.
-- The working directory comes from the shell via **OSC 7**; command/exit/edit-line reports use vtx's private **OSC 6973** (`cmd`, `done`, `buf`). Don't add polling of the process tree or filesystem.
+- The working directory comes from the shell via **OSC 7**; command/exit/edit-line reports use vtx's private **OSC 6973** (`cmd`, `done`, `buf`); the shell's `vmd` asks for a Markdown preview with `md-open` / `md-close`. Don't add polling of the process tree or filesystem.
 - **Keyboard shortcuts:** check for collisions with system-wide macOS shortcuts and with what terminal programs need (e.g. ⌘D/⇧⌘D are taken by the system). Shortcuts without ⌘ reach the terminal first, so they must be caught in the window's local key monitor. ⌥ is Meta.
 - Respect full-screen programs (vim, less, tmux): shell shortcuts beep instead of typing, and right-click goes to programs with mouse reporting on (Shift for the menu).
 - Colors default to the Terminal.app default profile and follow light/dark mode; settings are overrides and apply live to every window.
