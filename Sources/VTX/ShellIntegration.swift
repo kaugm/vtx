@@ -246,10 +246,10 @@ enum ShellIntegration {
       local f="$1" st
       case "$f" in /*) ;; *) f="$PWD/$f" ;; esac
       f=${f//%/%25}
-      printf '\e]6973;md-open;%s\a' "$f"
+      builtin printf '\e]6973;md-open;%s\a' "$f"
       ${EDITOR:-vim} "$1"
       st=$?
-      printf '\e]6973;md-close;%s\a' "$f"
+      builtin printf '\e]6973;md-close;%s\a' "$f"
       return $st
     }
     """#
@@ -271,14 +271,14 @@ enum ShellIntegration {
         set -l f $argv[1]
         string match -q -- '/*' $f; or set f $PWD/$f
         set -l enc (string replace -a -- % %25 $f)
-        printf '\e]6973;md-open;%s\a' $enc
+        builtin printf '\e]6973;md-open;%s\a' $enc
         if set -q EDITOR
             eval $EDITOR (string escape -- $argv[1])
         else
             vim $argv[1]
         end
         set -l st $status
-        printf '\e]6973;md-close;%s\a' $enc
+        builtin printf '\e]6973;md-close;%s\a' $enc
         return $st
     end
     """#

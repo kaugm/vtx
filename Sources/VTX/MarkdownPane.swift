@@ -337,12 +337,14 @@ enum MarkdownRenderer {
 /// Calls `onChange` on the main queue whenever the file at `path` changes,
 /// including when an editor saves by writing a new file and renaming it over
 /// the old one (vim's default): the watch then moves to the new file. While
-/// the file doesn't exist it checks twice a second for it to appear.
+/// the file doesn't exist it watches the folder instead, which changes when
+/// the file is created, so nothing is polled.
 final class FileWatcher {
     private let path: String
     private let onChange: () -> Void
     private var source: DispatchSourceFileSystemObject?
-    private var retry: Timer?
+    /// The folder's watch, only while the file is missing.
+    private var folderSource: DispatchSourceFileSystemObject?
     private var stopped = false
 
     init(path: String, onChange: @escaping () -> Void) {
@@ -355,8 +357,8 @@ final class FileWatcher {
 
     func stop() {
         stopped = true
-        retry?.invalidate()
-        retry = nil
+        folderSource?.cancel()
+        folderSource = nil
         source?.cancel()
         source = nil
     }
@@ -383,16 +385,22 @@ final class FileWatcher {
         return true
     }
 
+    /// Watches the file's folder until the file shows up in it, then
+    /// watches the file. Gives up quietly if the folder doesn't exist.
     private func waitForFile() {
-        guard retry == nil, !stopped else { return }
-        retry = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
-            guard let self, !self.stopped else { timer.invalidate(); return }
-            if self.watch() {
-                timer.invalidate()
-                self.retry = nil
-                self.onChange()
-            }
+        guard folderSource == nil, !stopped else { return }
+        let fd = open((path as NSString).deletingLastPathComponent, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        src.setEventHandler { [weak self] in
+            guard let self, !self.stopped, self.watch() else { return }
+            self.folderSource?.cancel()
+            self.folderSource = nil
+            self.onChange()
         }
+        src.setCancelHandler { close(fd) }
+        folderSource = src
+        src.resume()
     }
 }
 
