@@ -39,7 +39,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
     private var keyMonitor: Any?
     /// The pane that last had focus; keeps menu commands working while
     /// focus is briefly elsewhere (a popup menu, the title bar).
-    private weak var lastActivePane: TerminalPane?
+    private weak var lastActivePane: Pane?
     var onClose: ((TerminalWindowController) -> Void)?
 
     /// A pane is never squeezed below this many points either way.
@@ -100,9 +100,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
     // MARK: Panes
 
     /// Every pane in the window, left to right and top to bottom.
-    private var panes: [TerminalPane] {
-        func leaves(_ view: NSView) -> [TerminalPane] {
-            if let pane = view as? TerminalPane { return [pane] }
+    private var panes: [Pane] {
+        func leaves(_ view: NSView) -> [Pane] {
+            if let pane = view as? Pane { return [pane] }
             if let split = view as? NSSplitView { return split.arrangedSubviews.flatMap(leaves) }
             return []
         }
@@ -110,10 +110,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
     }
 
     /// The pane holding keyboard focus, else the one that last had it.
-    var activePane: TerminalPane? {
+    var activePane: Pane? {
         var view = window?.firstResponder as? NSView
         while let v = view {
-            if let pane = v as? TerminalPane { return pane }
+            if let pane = v as? Pane { return pane }
             view = v.superview
         }
         if let last = lastActivePane, last.window === window { return last }
@@ -133,7 +133,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
     private func firstResponderChanged(_ responder: NSResponder?) {
         var view = responder as? NSView
         while let v = view {
-            if let pane = v as? TerminalPane {
+            if let pane = v as? Pane {
                 lastActivePane = pane
                 break
             }
@@ -172,8 +172,17 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         }
         // The new shell starts where the current one is, when that's local.
         let pane = makePane(directory: current.localDirectory)
+        insert(pane, beside: current, vertical: vertical, before: before, nest: false)
+        apply(Config.shared)
+        pane.focus()
+    }
 
-        if let parent = current.superview as? PaneSplitView, parent.isVertical == vertical {
+    /// Puts `pane` on one side of `current`. With `nest`, the two always
+    /// share `current`'s space half and half; otherwise a split running the
+    /// same way as the one `current` is in takes the new pane as one more
+    /// equal share.
+    private func insert(_ pane: Pane, beside current: Pane, vertical: Bool, before: Bool, nest: Bool) {
+        if !nest, let parent = current.superview as? PaneSplitView, parent.isVertical == vertical {
             let index = parent.arrangedSubviews.firstIndex(of: current) ?? parent.arrangedSubviews.count - 1
             parent.insertArrangedSubview(pane, at: before ? index : index + 1)
             parent.adjustSubviews()
@@ -187,8 +196,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
             split.adjustSubviews()
             split.equalize()
         }
-        apply(Config.shared)
-        pane.focus()
     }
 
     private func makeSplit(vertical: Bool) -> PaneSplitView {
@@ -225,7 +232,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         }
     }
 
-    private func remove(_ pane: TerminalPane) {
+    private func remove(_ pane: Pane) {
+        // A shell's Markdown previews go with it.
+        for preview in previews(of: pane) { remove(preview) }
         guard let split = pane.superview as? NSSplitView else {
             // The only pane: the window goes with it.
             window?.close()
@@ -267,8 +276,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         refreshFocusState()
     }
 
-    private static func firstPane(in view: NSView) -> TerminalPane? {
-        if let pane = view as? TerminalPane { return pane }
+    private static func firstPane(in view: NSView) -> Pane? {
+        if let pane = view as? Pane { return pane }
         if let split = view as? NSSplitView { return split.arrangedSubviews.lazy.compactMap(firstPane).first }
         return nil
     }
@@ -288,7 +297,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         guard let current = activePane else { return }
         // Window coordinates: y grows upward.
         let from = current.convert(current.bounds, to: nil)
-        var best: (pane: TerminalPane, score: CGFloat)?
+        var best: (pane: Pane, score: CGFloat)?
         for pane in panes where pane !== current {
             let to = pane.convert(pane.bounds, to: nil)
             let gap: CGFloat
@@ -400,6 +409,37 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         remove(pane)
     }
 
+    // MARK: Markdown preview
+
+    private func previews(of pane: Pane) -> [MarkdownPane] {
+        guard let owner = pane as? TerminalPane else { return [] }
+        return panes.compactMap { $0 as? MarkdownPane }.filter { $0.owner === owner }
+    }
+
+    /// `vmd` in `pane`: the preview takes the right half of the pane's
+    /// space while the editor runs, and goes when it exits. Focus stays on
+    /// the editor.
+    func pane(_ pane: TerminalPane, wantsMarkdownPreview open: Bool, path: String) {
+        guard pane.window === window else { return }
+        let existing = previews(of: pane)
+        guard open else {
+            for preview in existing where preview.path == path { remove(preview) }
+            return
+        }
+        if existing.contains(where: { $0.path == path }) { return }
+        for preview in existing { remove(preview) }
+        guard pane.bounds.width >= Self.minPaneLength * 2 + 1 else {
+            NSSound.beep()   // too narrow to hold both
+            return
+        }
+        let wasActive = pane === activePane
+        let preview = MarkdownPane(path: path, owner: pane)
+        insert(preview, beside: pane, vertical: true, before: false, nest: true)
+        apply(Config.shared)
+        if wasActive { pane.focus() }
+        refreshFocusState()
+    }
+
     // MARK: Appearance
 
     private func apply(_ config: Config) {
@@ -444,7 +484,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSSp
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         for pane in panes {
-            pane.delegate = nil
+            (pane as? TerminalPane)?.delegate = nil
             pane.terminate()
         }
         onClose?(self)

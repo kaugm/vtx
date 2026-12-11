@@ -129,6 +129,12 @@ enum ShellIntegration {
     ///                                       cursor is at its end and nothing
     ///                                       else is showing a suggestion
     ///
+    /// All three shells define `vmd FILE`, which edits a Markdown file with a
+    /// rendered preview beside it (see `MarkdownPane`):
+    ///
+    ///     OSC 6973 ; md-open ; <path>       before the editor starts
+    ///     OSC 6973 ; md-close ; <path>      after it exits
+    ///
     /// Text is percent-encoded: `%` and control characters only.
     private static let zshIntegration = #"""
     _vtx_enc() {
@@ -197,6 +203,22 @@ enum ShellIntegration {
     add-zsh-hook chpwd _vtx_osc7
     add-zsh-hook precmd _vtx_osc7
     add-zsh-hook precmd _vtx_zle_setup
+
+    # vmd FILE: edit a Markdown file with a live preview on the right.
+    vmd() {
+      emulate -L zsh
+      if (( $# != 1 )); then
+        print -u2 "usage: vmd FILE"
+        return 2
+      fi
+      _vtx_enc "${1:a}"
+      local enc=$REPLY st
+      builtin printf '\e]6973;md-open;%s\a' "$enc"
+      ${=${EDITOR:-vim}} "$1"
+      st=$?
+      builtin printf '\e]6973;md-close;%s\a' "$enc"
+      return $st
+    }
     """#
 
     private static let bashRC = #"""
@@ -218,6 +240,18 @@ enum ShellIntegration {
       printf '\e]7;file://%s%s\a' "$HOSTNAME" "$out"
     }
     PROMPT_COMMAND="_vtx_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+    # vmd FILE: edit a Markdown file with a live preview on the right.
+    vmd() {
+      if [ $# -ne 1 ]; then echo "usage: vmd FILE" >&2; return 2; fi
+      local f="$1" st
+      case "$f" in /*) ;; *) f="$PWD/$f" ;; esac
+      f=${f//%/%25}
+      printf '\e]6973;md-open;%s\a' "$f"
+      ${EDITOR:-vim} "$1"
+      st=$?
+      printf '\e]6973;md-close;%s\a' "$f"
+      return $st
+    }
     """#
 
     private static let fishConf = #"""
@@ -228,6 +262,24 @@ enum ShellIntegration {
     end
     function __vtx_osc7_prompt --on-event fish_prompt
         __vtx_osc7
+    end
+    function vmd --description 'Edit a Markdown file with a live preview on the right'
+        if test (count $argv) -ne 1
+            echo "usage: vmd FILE" >&2
+            return 2
+        end
+        set -l f $argv[1]
+        string match -q -- '/*' $f; or set f $PWD/$f
+        set -l enc (string replace -a -- % %25 $f)
+        printf '\e]6973;md-open;%s\a' $enc
+        if set -q EDITOR
+            eval $EDITOR (string escape -- $argv[1])
+        else
+            vim $argv[1]
+        end
+        set -l st $status
+        printf '\e]6973;md-close;%s\a' $enc
+        return $st
     end
     """#
 }

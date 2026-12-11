@@ -4,6 +4,9 @@ import SwiftTerm
 protocol TerminalPaneDelegate: AnyObject {
     func paneTitleDidChange(_ pane: TerminalPane)
     func paneProcessDidExit(_ pane: TerminalPane)
+    /// The shell's `vmd` asked for a preview of the Markdown file at `path`
+    /// beside this pane (`open`), or for it to go away (`!open`).
+    func pane(_ pane: TerminalPane, wantsMarkdownPreview open: Bool, path: String)
 }
 
 /// One terminal session: its title bar (the running command), its terminal view and the shell
@@ -13,15 +16,16 @@ protocol TerminalPaneDelegate: AnyObject {
 /// The pane sits in the responder chain right after its terminal view, so
 /// the Shell menu's commands (cd shortcuts, Clear, Command Menu…) land on
 /// the focused pane without the window controller routing them.
-final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
-    let bar = TitleBar()
+final class TerminalPane: Pane, LocalProcessTerminalViewDelegate {
     let terminal = VTXTerminalView(frame: .zero)
     weak var delegate: TerminalPaneDelegate?
 
     /// The title the shell last set (OSC 0/2); empty if none.
-    private(set) var title = ""
+    private var shellTitle = ""
+    override var title: String { shellTitle }
     private(set) var processExited = false
     private var autosuggest: Autosuggest?
+    private var markdownObservation: TerminalOscObservation?
 
     /// Only top/left/bottom/right are used.
     var padding = NSEdgeInsets(top: 48, left: 48, bottom: 48, right: 0) {
@@ -33,19 +37,12 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
         }
     }
 
-    var fillColor: NSColor = .black {
-        didSet { layer?.backgroundColor = fillColor.cgColor }
-    }
-
-    /// Fades the text of panes that don't have focus, so the one that does
-    /// stands out when the window is split.
-    var isDimmed = false {
-        didSet { if isDimmed != oldValue { terminal.alphaValue = isDimmed ? 0.55 : 1 } }
+    override func dimmedDidChange() {
+        terminal.alphaValue = isDimmed ? 0.55 : 1
     }
 
     init(directory: String?) {
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
-        wantsLayer = true
         addSubview(terminal)
         addSubview(bar)
 
@@ -55,6 +52,13 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
         terminal.changeScrollback(10_000)
         autosuggest = Autosuggest(terminal: terminal) { [weak self] in self?.localDirectory }
         autosuggest?.onCommandChange = { [weak self] command in self?.bar.setCommand(command) }
+        let weakSelf = WeakRef(self)
+        markdownObservation = MainActor.assumeIsolated {
+            terminal.observeOscEvents(codes: [Autosuggest.oscCode]) { event in
+                let payload = event.payload
+                DispatchQueue.main.async { weakSelf.value?.handleShellReport(payload) }
+            }
+        }
 
         let dir = Self.usableDirectory(directory) ?? NSHomeDirectory()
         bar.setDirectory(dir, host: nil)
@@ -76,20 +80,20 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
         return path
     }
 
-    func focus() {
+    override func focus() {
         window?.makeFirstResponder(terminal)
     }
 
     /// Ends the shell unless it has already exited.
-    func terminate() {
+    override func terminate() {
+        markdownObservation?.cancel()
+        markdownObservation = nil
         autosuggest?.invalidate()
         autosuggest = nil
         if !processExited { terminal.terminate() }
     }
 
     // MARK: Layout
-
-    override var isFlipped: Bool { true }
 
     /// The title bar lives inside the top padding; it only pushes the
     /// terminal down when the padding is smaller than the bar.
@@ -113,7 +117,7 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
 
     /// `split` is true when the window holds more than one pane; panes then
     /// keep a little room on the right so text doesn't touch the divider.
-    func apply(_ config: Config, split: Bool) {
+    override func apply(_ config: Config, split: Bool) {
         let bg = config.backgroundColor
         let fg = config.foregroundColor
         if terminal.font != config.font { terminal.font = config.font }
@@ -239,7 +243,7 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
     }
 
     /// The bar's directory when it is on this Mac (not host:/path).
-    var localDirectory: String? {
+    override var localDirectory: String? {
         bar.fullPath.hasPrefix("/") ? bar.fullPath : nil
     }
 
@@ -253,12 +257,28 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
         NSPasteboard.general.setString(bar.fullPath, forType: .string)
     }
 
+    // MARK: Markdown preview
+
+    /// `vmd` (see `ShellIntegration`) sends `OSC 6973 ; md-open ; <path>`
+    /// before starting the editor and `md-close` after it exits. The path is
+    /// absolute and percent-encoded like the other reports. Ignored from a
+    /// remote shell, whose files aren't on this Mac.
+    private func handleShellReport(_ payload: [UInt8]) {
+        let text = String(decoding: payload, as: UTF8.self)
+        let parts = text.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, parts[0] == "md-open" || parts[0] == "md-close" else { return }
+        let path = parts[1].removingPercentEncoding ?? parts[1]
+        guard path.hasPrefix("/"), localDirectory != nil else { return }
+        delegate?.pane(self, wantsMarkdownPreview: parts[0] == "md-open",
+                       path: URL(fileURLWithPath: path).standardized.path)
+    }
+
     // MARK: LocalProcessTerminalViewDelegate
 
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
 
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
-        self.title = title
+        shellTitle = title
         delegate?.paneTitleDidChange(self)
     }
 
