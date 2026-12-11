@@ -38,6 +38,9 @@ sequences every terminal emulator, vtx included, still speaks.
   Hover for the current directory (`host:/path` for a remote shell that emits
   OSC 7, e.g. over ssh). Drag it to move the window, double-click to zoom,
   right-click to copy the path or reveal it in Finder.
+- **Markdown preview.** `vmd README.md` edits the file in vim with a
+  rendered preview on the right that updates on every save. See
+  [Markdown preview](#markdown-preview).
 - **Directory shortcuts.** `cd ..`, `cd -` and `cd ~` from the keyboard; they
   stay out of your shell history.
 - **Command menu.** Right-click (or ⇧⌘P) for a menu of your own commands from
@@ -153,6 +156,29 @@ The file is read on each right-click, so edits apply immediately. When a
 program has mouse reporting on (vim, tmux), right-click goes to it; hold Shift
 to get the menu.
 
+## Markdown preview
+
+```sh
+vmd CLAUDE.md
+```
+
+`vmd` splits the pane in half: the editor (`$EDITOR`, else vim) on the left
+and a rendered preview of the file on the right. Every save re-renders the
+preview, keeping its scroll position. Quitting the editor closes the preview
+too. ⌥⌘ arrows move focus between the two, and ⌘W closes the preview on its own.
+
+The preview supports GitHub-flavored Markdown: tables, task lists,
+strikethrough, autolinks, footnotes and fenced code. YAML front matter, as in
+a SKILL.md, is shown as a table. It uses your terminal's colors and font for
+code. Relative images load from the file's folder. Links open in your browser.
+Raw HTML such as `<details>` is shown, but scripts in the file never run. If
+the file doesn't exist yet, the preview waits and shows it once the editor
+first saves it.
+
+`vmd` is defined by the shell integration in zsh, bash and fish. It asks vtx
+for the preview with `OSC 6973 ; md-open ; <path>` and closes it with
+`md-close`, so a preview is only opened for a shell on this Mac, not over ssh.
+
 ## Autosuggestions
 
 vtx keeps its own history of commands with the directory they ran in and their
@@ -196,7 +222,9 @@ from its own hooks: no polling. Scripts are written to
 |---|---|
 | `AppDelegate.swift` | Lifecycle, menus, windows |
 | `TerminalWindowController.swift` | Window chrome, split tree, pane focus |
+| `Pane.swift` | What the split tree holds: a title bar and content |
 | `TerminalPane.swift` | One shell: terminal view, title bar, Shell-menu commands |
+| `MarkdownPane.swift` | Markdown preview: rendering, file watching |
 | `TitleBar.swift` | Strip above each pane: running command, directory menu |
 | `CommandMenu.swift` | Right-click command menu: file format, parsing, running |
 | `HistoryMenu.swift` | Recent commands to replay (menu bar, right-click, ⌘Y) |

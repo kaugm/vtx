@@ -229,7 +229,7 @@ final class Autosuggest {
     }
 }
 
-private final class WeakRef<T: AnyObject>: @unchecked Sendable {
+final class WeakRef<T: AnyObject>: @unchecked Sendable {
     weak var value: T?
     init(_ value: T) { self.value = value }
 }
